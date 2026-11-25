@@ -1,4 +1,4 @@
-// Command revolut-mcp is a read-only stdio MCP server for the Revolut Business API.
+// Command revolut-mcp is a stdio MCP server (read-only towards Revolut) for the Revolut Business API.
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 	"github.com/firasmosbehi/revolut-mcp/internal/mcpserver"
 	"github.com/firasmosbehi/revolut-mcp/internal/revolut"
 	"github.com/firasmosbehi/revolut-mcp/internal/service"
+	"github.com/firasmosbehi/revolut-mcp/internal/store"
 )
 
 func main() {
@@ -45,7 +46,17 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	svc := service.New(revolut.New(cfg.BaseURL, cfg.APIKey, nil))
+	st, err := store.Open(cfg.DBPath, cfg.Env)
+	if err != nil {
+		return fmt.Errorf("open local database: %w", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			slog.Error("close database", "err", err)
+		}
+	}()
+
+	svc := service.New(revolut.New(cfg.BaseURL, cfg.APIKey, nil)).WithStore(st, cfg.ExportDir)
 	slog.Info("starting", "env", cfg.Env)
 	return mcpserver.New(svc, log).Run(ctx, &mcp.StdioTransport{})
 }

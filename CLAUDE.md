@@ -56,7 +56,7 @@ Keep MCP handlers thin: validate, call service, format. No business logic in han
 
 **Phase 1, read-only:** `list_accounts`, `list_transactions` (filters: date, amount, merchant, counterparty, state), `get_transaction`, `list_counterparties`, `get_exchange_rate`; resources for account summary / monthly statement.
 
-**Phase 2, local analysis:** SQLite sync, `spending_summary`, `find_recurring`, `detect_anomalies`, `export_csv`; optional webhook ingestion.
+**Phase 2, local analysis (implemented):** SQLite sync, `spending_summary`, `find_recurring`, `detect_anomalies`, `export_csv`. Webhook ingestion is intentionally not implemented (it needs an HTTP listener; stdio only).
 
 **Phase 3, writes (opt-in):** `draft_payment`, `confirm_payment`, `draft_fx_exchange`, `confirm_fx_exchange`. Only to allowlisted counterparties, with per-transaction and daily caps.
 
