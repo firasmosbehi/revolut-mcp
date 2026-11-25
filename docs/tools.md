@@ -43,7 +43,7 @@ Side effects of every `tools/call` and `resources/read`: exactly one line append
 
 ### find_recurring
 - Inputs (optional): `account`, `lookback_days` (default 365, max 366), `min_occurrences`.
-- Output: `{"recurring": [{key, currency, cadence, amount, interval_days, count, last_seen, next_expected}]}`. Local database only.
+- Output: `{"recurring": [{key, currency, cadence, amount, interval_days, count, last_seen, next_expected}]}`. Local database only (no Revolut key permission needed).
 
 ### detect_anomalies
 - Inputs (optional): `from`, `to`, `account`. Baseline is the 365 days before the range end.
