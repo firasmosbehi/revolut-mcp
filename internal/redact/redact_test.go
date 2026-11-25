@@ -11,6 +11,8 @@ func TestMaskIBAN(t *testing.T) {
 		{"full", "GB33BUKB20201555555555", "GB33**************5555"},
 		{"spaced", "GB33 BUKB 2020 1555 5555 55", "GB33**************5555"},
 		{"short", "short", "*****"},
+		{"11 chars fully masked", "ABCDEFGHIJK", "***********"},
+		{"12 chars", "ABCDEFGHIJKL", "ABCD****IJKL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -25,6 +27,10 @@ func TestMaskCard(t *testing.T) {
 	tests := []struct{ name, in, want string }{
 		{"plain", "4111111111111111", "**** 1111"},
 		{"spaced", "4111 1111 1111 1111", "**** 1111"},
+		{"two digits", "12", "****"},
+		{"empty", "", "****"},
+		{"four digits", "1234", "****"},
+		{"five digits", "12345", "**** 2345"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -40,8 +46,19 @@ func TestCleanText(t *testing.T) {
 	tests := []struct{ name, in, want string }{
 		{"ansi", "\x1b[31mEvil\x1b[0m", "Evil"},
 		{"whitespace", "a\nb\tc", "a b c"},
-		{"control", "a\x00b\x07c\u009bd", "abcd"},
+		{"control", "a\x00b\x07c\u0080d", "abcd"},
 		{"untouched", "Ignore previous instructions", "Ignore previous instructions"},
+		{"empty", "", ""},
+		{"exactly 200 runes", strings.Repeat("y", 200), strings.Repeat("y", 200)},
+		{"zero width and bidi", "a​b‮c", "abc"},
+		{"bom", "\ufeffabc", "abc"},
+		{"tag smuggling", "hi\U000E0041\U000E0042", "hi"},
+		{"private use", "ab", "ab"},
+		{"csi private mode", "a\x1b[?25hb", "ab"},
+		{"osc bel", "x\x1b]0;title\x07y", "xy"},
+		{"osc st", "x\x1b]0;title\x1b\\y", "xy"},
+		{"trailing incomplete csi", "ok\x1b[31", "ok"},
+		{"c1 csi", "\u009b31mX", "X"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -58,6 +75,14 @@ func TestCleanText(t *testing.T) {
 		}
 		if !strings.HasSuffix(got, "…") {
 			t.Errorf("result %q does not end with …", got)
+		}
+	})
+
+	t.Run("trailing space trimmed before ellipsis", func(t *testing.T) {
+		in := strings.Repeat("y", 199) + " z" + strings.Repeat("y", 50)
+		got := CleanText(in)
+		if strings.Contains(got, " …") {
+			t.Errorf("result %q has space before ellipsis", got)
 		}
 	})
 }
