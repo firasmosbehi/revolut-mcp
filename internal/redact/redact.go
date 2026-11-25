@@ -40,7 +40,7 @@ func MaskIBAN(s string) string {
 
 // ponytail: separators only between groups of 4 so a following word (e.g. " now") is not swallowed;
 // a word right after an IBAN that ends on a 4-group boundary can still be absorbed (over-masking, never under-masking).
-var ibanRunRe = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,3})?\b`)
+var ibanRunRe = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[A-Z]{2}[0-9]{2}(?:[\s._/\-\x{00A0}]{0,2}[A-Z0-9]{4}){2,7}(?:[\s._/\-\x{00A0}]{0,2}[A-Z0-9]{1,3})?\b`)
 var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 var (
@@ -48,12 +48,21 @@ var (
 	tokenSepRe  = regexp.MustCompile(`[_/.]`)
 )
 
+func alnumOnly(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
 func maskRuns(s string) string {
 	return ibanRunRe.ReplaceAllStringFunc(s, func(m string) string {
 		if uuidRe.MatchString(m) {
 			return m
 		}
-		c := strings.NewReplacer(" ", "", "-", "").Replace(m)
+		c := alnumOnly(m)
 		if len(c) < 15 { // shortest real IBAN (NO) is 15
 			return m
 		}
@@ -67,16 +76,13 @@ func maskRuns(s string) string {
 // each _ / . separated token. UUIDs are left intact.
 func MaskIBANs(s string) string {
 	if !uuidRe.MatchString(s) {
-		stripped := strings.Map(func(r rune) rune {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				return r
-			}
-			return -1
-		}, s)
-		if wholeIBANRe.MatchString(stripped) {
+		if stripped := alnumOnly(s); wholeIBANRe.MatchString(stripped) {
 			return MaskIBAN(stripped)
 		}
 	}
+	// Whole-string pass first, so IBANs with . _ / separators inside a
+	// sentence match before the token split below breaks them apart.
+	s = maskRuns(s)
 	seps := tokenSepRe.FindAllString(s, -1)
 	toks := tokenSepRe.Split(s, -1)
 	var b strings.Builder

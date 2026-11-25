@@ -122,4 +122,15 @@ func TestMaskIBANsOddSeparators(t *testing.T) {
 	if got := MaskIBANs("ab12cdef-1234-4abc-8def-0123456789ab"); got != "ab12cdef-1234-4abc-8def-0123456789ab" {
 		t.Errorf("uuid changed: %q", got)
 	}
+	for in, want := range map[string]string{
+		"see DE89.3704.0044.0532.0130.00 ok":                                   "see DE89**************3000 ok",
+		"x DE89_3704_0044_0532_0130_00 y":                                      "x DE89**************3000 y",
+		"to DE89/3704/0044/0532/0130/00, thanks":                               "to DE89**************3000, thanks",
+		"nbsp DE89 3704 0044 0532 0130 00 end":                                 "nbsp DE89**************3000 end",
+		"uri revolut://statement/ab12cdef-1234-4abc-8def-0123456789ab/2026-02": "uri revolut://statement/ab12cdef-1234-4abc-8def-0123456789ab/2026-02",
+	} {
+		if got := MaskIBANs(in); got != want {
+			t.Errorf("MaskIBANs(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
