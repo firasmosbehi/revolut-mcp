@@ -26,6 +26,8 @@ type Config struct {
 	BaseURL   string
 	APIKey    Secret
 	AuditPath string
+	DBPath    string
+	ExportDir string
 }
 
 var baseURLs = map[string]string{
@@ -47,13 +49,27 @@ func Load(getenv func(string) string) (Config, error) {
 	if key == "" {
 		return Config{}, errors.New("REVOLUT_API_KEY is required")
 	}
-	audit := getenv("REVOLUT_MCP_AUDIT")
-	if audit == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return Config{}, fmt.Errorf("resolve audit path: %w", err)
+	dir, dirErr := os.UserConfigDir()
+	pathOr := func(key string, elems ...string) (string, error) {
+		if v := getenv(key); v != "" {
+			return v, nil
 		}
-		audit = filepath.Join(dir, "revolut-mcp", "audit.jsonl")
+		if dirErr != nil {
+			return "", fmt.Errorf("resolve %s default: %w", key, dirErr)
+		}
+		return filepath.Join(append([]string{dir, "revolut-mcp"}, elems...)...), nil
 	}
-	return Config{Env: env, BaseURL: base, APIKey: Secret(key), AuditPath: audit}, nil
+	audit, err := pathOr("REVOLUT_MCP_AUDIT", "audit.jsonl")
+	if err != nil {
+		return Config{}, err
+	}
+	db, err := pathOr("REVOLUT_MCP_DB", "revolut-"+env+".db")
+	if err != nil {
+		return Config{}, err
+	}
+	exp, err := pathOr("REVOLUT_MCP_EXPORT_DIR", "exports")
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{Env: env, BaseURL: base, APIKey: Secret(key), AuditPath: audit, DBPath: db, ExportDir: exp}, nil
 }

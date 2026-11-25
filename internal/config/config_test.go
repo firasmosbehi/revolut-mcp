@@ -80,3 +80,41 @@ func TestSecretRedacts(t *testing.T) {
 		t.Fatalf("no redaction marker: %s", out)
 	}
 }
+
+func TestLoadDBPathDefaultsPerEnv(t *testing.T) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, e := range []string{"sandbox", "production"} {
+		c, err := Load(env(map[string]string{"REVOLUT_API_KEY": "k", "REVOLUT_ENV": e}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(dir, "revolut-mcp", "revolut-"+e+".db"); c.DBPath != want {
+			t.Fatalf("got %q want %q", c.DBPath, want)
+		}
+	}
+}
+
+func TestLoadDBPathOverride(t *testing.T) {
+	c, _ := Load(env(map[string]string{"REVOLUT_API_KEY": "k", "REVOLUT_MCP_DB": "/tmp/x.db"}))
+	if c.DBPath != "/tmp/x.db" {
+		t.Fatalf("got %q", c.DBPath)
+	}
+}
+
+func TestLoadExportDirDefaultAndOverride(t *testing.T) {
+	c, _ := Load(env(map[string]string{"REVOLUT_API_KEY": "k", "REVOLUT_MCP_EXPORT_DIR": "/tmp/ex"}))
+	if c.ExportDir != "/tmp/ex" {
+		t.Fatalf("got %q", c.ExportDir)
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	c, _ = Load(env(map[string]string{"REVOLUT_API_KEY": "k"}))
+	if want := filepath.Join(dir, "revolut-mcp", "exports"); c.ExportDir != want {
+		t.Fatalf("got %q want %q", c.ExportDir, want)
+	}
+}
