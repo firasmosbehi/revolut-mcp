@@ -98,3 +98,32 @@ claude mcp add revolut -- ~/bin/revolut-mcp-run
   }
 }
 ```
+
+## Payment draft tools (optional)
+
+Registered only when every gate below passes. They create, list and delete Revolut payment drafts. They never send, approve or edit a payment: a person sends the draft in the Revolut Business app. Setup and threat model: `docs/payment-drafts-setup.md`. Required key permission: `payment-drafts:write` and `payment-drafts:read` on the separate write key.
+
+### draft_payment
+- Inputs: `account_id` (source account, must be in the policy and active), `counterparty_id` (must be in the policy), `amount` (decimal string, > 0, at most the per-payment cap), `currency` (3 uppercase letters, must equal the source account currency), `reference` (visible to the recipient; ASCII only, length limit from the policy), `schedule_for` (optional `YYYY-MM-DD`, only if the policy allows scheduling). There is no receiver account input.
+- Output: `{draft_id, ledger_id, status, amount, currency, counterparty, schedule_for?, next_step, deduplicated}`. `status` is `created`, `in_progress` or `unknown`; for `unknown` check the Revolut app before retrying.
+- Side effects: `POST /payment-drafts` with the write key, and a row in the local ledger (reserved before the call, so caps hold even after a crash). An identical request within 10 minutes returns the existing draft.
+
+### list_payment_drafts
+- Inputs: none (`{}`).
+- Output: `{"drafts": [{id, title, scheduled_for, source, payments_count, created_by_this_server}]}`. Titles are untrusted text. Also resolves `unknown` ledger rows.
+- Side effects: none beyond ledger updates.
+
+### delete_payment_draft
+- Inputs: `draft_id` (Revolut id).
+- Output: `{deleted, draft_id}`.
+- Side effects: `DELETE /payment-drafts/{id}`. Only drafts created by this server (found in the ledger as `created`) can be deleted. Drafts made by a person are refused.
+
+### Gates
+
+All of these are required, otherwise the three tools are not registered:
+1. `REVOLUT_ENABLE_PAYMENT_DRAFTS=1` (only empty, `0` or `1` are valid).
+2. `REVOLUT_WRITE_API_KEY` set and different from `REVOLUT_API_KEY`.
+3. A valid policy file (`REVOLUT_MCP_POLICY`, mode 0600).
+4. In production, also `REVOLUT_ALLOW_PRODUCTION_WRITES=1`.
+
+Enabled but misconfigured is a startup error. Per payment and rolling 24-hour caps, the open draft limit and the counterparty and source account allowlists apply on every call. Only the write client can write, and only `POST /payment-drafts` and `DELETE /payment-drafts/{id}`.
