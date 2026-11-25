@@ -1,0 +1,7 @@
+.env
+.env.*
+*.pem
+*.key
+/revolut-mcp
+fixtures/real/
+.DS_Store
