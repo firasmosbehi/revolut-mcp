@@ -54,14 +54,22 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
 // Open creates (0700 dir, 0600 file) or opens the database at path. A
 // database created for one env refuses to open for another.
 func Open(path, env string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	_, statErr := os.Stat(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create db dir: %w", err)
+	}
+	if statErr != nil { // we created it; never touch a pre-existing parent such as $HOME
+		_ = os.Chmod(dir, 0o700)
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("create db file: %w", err)
 	}
 	f.Close()
+	if err := os.Chmod(path, 0o600); err != nil { // OpenFile mode only applies on creation
+		return nil, fmt.Errorf("chmod db file: %w", err)
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
@@ -234,4 +242,20 @@ func (s *Store) SetSyncedThrough(ctx context.Context, accountID string, t time.T
 		return fmt.Errorf("write sync state: %w", err)
 	}
 	return nil
+}
+
+// OldestPending returns the created_at of the oldest pending row of the account.
+func (s *Store) OldestPending(ctx context.Context, accountID string) (time.Time, bool, error) {
+	var v sql.NullString
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(created_at) FROM transactions WHERE account_id=? AND state='pending'`, accountID).Scan(&v); err != nil {
+		return time.Time{}, false, fmt.Errorf("read oldest pending: %w", err)
+	}
+	if !v.Valid {
+		return time.Time{}, false, nil
+	}
+	t, err := time.Parse(tsFormat, v.String)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("parse oldest pending: %w", err)
+	}
+	return t, true, nil
 }

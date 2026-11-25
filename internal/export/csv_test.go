@@ -67,6 +67,9 @@ func TestWriteCSVRoundTripsCommasAndQuotes(t *testing.T) {
 
 func TestWriteFileModeAndName(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "x")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	p1, err := WriteFile(dir, []store.Tx{tx("a")}, now)
 	if err != nil {
@@ -82,6 +85,9 @@ func TestWriteFileModeAndName(t *testing.T) {
 	st, _ := os.Stat(p1)
 	if st.Mode().Perm() != 0o600 {
 		t.Fatal(st.Mode())
+	}
+	if di, _ := os.Stat(dir); di.Mode().Perm() != 0o700 {
+		t.Fatal(di.Mode())
 	}
 	if !strings.HasPrefix(p1, dir) {
 		t.Fatal(p1)

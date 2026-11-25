@@ -46,6 +46,9 @@ func WriteFile(dir string, txs []store.Tx, now time.Time) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("export: create dir: %w", err)
 	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("export: chmod dir: %w", err)
+	}
 	var r [4]byte
 	if _, err := rand.Read(r[:]); err != nil {
 		return "", fmt.Errorf("export: random name: %w", err)

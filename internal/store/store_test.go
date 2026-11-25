@@ -41,6 +41,26 @@ func TestOpenCreatesFileMode0600AndDir0700(t *testing.T) {
 	}
 }
 
+func TestOpenTightensExistingModes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "d")
+	p := filepath.Join(dir, "x.db")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(p, "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	fi, _ := os.Stat(p)
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v", fi.Mode().Perm())
+	}
+}
+
 func TestOpenRefusesEnvMismatch(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "x.db")
 	s, err := Open(p, "sandbox")

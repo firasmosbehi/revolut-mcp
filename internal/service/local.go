@@ -90,6 +90,17 @@ func (s *Service) syncAccount(ctx context.Context, id string, days int, now time
 	}
 	if ok {
 		start = cur.Add(-syncOverlap)
+		// Still-pending rows must be re-fetched until they settle, however old.
+		pend, any, err := s.store.OldestPending(ctx, id)
+		if err != nil {
+			return res, err
+		}
+		if any && pend.Add(-24*time.Hour).Before(start) {
+			start = pend.Add(-24 * time.Hour)
+		}
+		if floor := now.AddDate(0, 0, -maxDays); start.Before(floor) {
+			start = floor
+		}
 	}
 	start = start.Truncate(time.Second)
 	seen := map[string]bool{}

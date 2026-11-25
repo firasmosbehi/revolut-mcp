@@ -75,6 +75,22 @@ func TestSyncPicksUpPendingToCompleted(t *testing.T) {
 	}
 }
 
+func TestSyncRefreshesOldPending(t *testing.T) {
+	api := &fakeAPI{txs: []revolut.Transaction{at("t1", syncNow.Add(-10*24*time.Hour), "pending", "Shop", "-5")}}
+	s, st, _ := newLocal(t, api)
+	if _, err := s.Sync(context.Background(), SyncOptions{Days: 30}, syncNow); err != nil {
+		t.Fatal(err)
+	}
+	api.txs[0].State = "completed"
+	if _, err := s.Sync(context.Background(), SyncOptions{}, syncNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := st.Query(context.Background(), store.Query{})
+	if len(rs) != 1 || rs[0].State != "completed" {
+		t.Fatalf("%+v", rs)
+	}
+}
+
 func TestSyncSplitsDenseWindow(t *testing.T) {
 	api := &fakeAPI{}
 	for i := 0; i < 1500; i++ {
@@ -224,6 +240,12 @@ func TestExportWritesFileAndCounts(t *testing.T) {
 	r, err := s.Export(context.Background(), LocalFilter{}, "completed", syncNow)
 	if err != nil || r.Rows != 2 || filepath.Dir(r.Path) != exp {
 		t.Fatalf("%+v %v", r, err)
+	}
+	if fi, _ := os.Stat(r.Path); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v", fi.Mode())
+	}
+	if di, _ := os.Stat(exp); di.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v", di.Mode())
 	}
 	b, err := os.ReadFile(r.Path)
 	if err != nil || !strings.Contains(string(b), "'=HYPERLINK") {
