@@ -56,6 +56,12 @@ func setup(t *testing.T, api *fakeAPI) (*mcp.ClientSession, string) {
 // setupLocal also wires a temp store and export dir.
 func setupLocal(t *testing.T, api *fakeAPI) (*mcp.ClientSession, string, string) {
 	t.Helper()
+	return setupFull(t, api, nil)
+}
+
+// setupFull optionally enables the draft tools with a fake writer.
+func setupFull(t *testing.T, api *fakeAPI, dr *fakeDrafts) (*mcp.ClientSession, string, string) {
+	t.Helper()
 	ctx := context.Background()
 	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
 	log, err := audit.Open(auditPath)
@@ -70,7 +76,11 @@ func setupLocal(t *testing.T, api *fakeAPI) (*mcp.ClientSession, string, string)
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	exportDir := filepath.Join(dir, "exports")
-	srv := New(service.New(api).WithStore(db, exportDir), log)
+	svc := service.New(api).WithStore(db, exportDir)
+	if dr != nil {
+		svc.WithDrafts(dr, testPolicy())
+	}
+	srv := New(svc, log)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, st, nil)
 	if err != nil {

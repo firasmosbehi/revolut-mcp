@@ -118,3 +118,73 @@ func TestLoadExportDirDefaultAndOverride(t *testing.T) {
 		t.Fatalf("got %q want %q", c.ExportDir, want)
 	}
 }
+
+func TestLoadDraftGateMatrix(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr bool
+		enabled bool
+	}{
+		{"disabled no write key", map[string]string{}, false, false},
+		{"disabled explicit 0", map[string]string{"REVOLUT_ENABLE_PAYMENT_DRAFTS": "0"}, false, false},
+		{"enabled without key", map[string]string{"REVOLUT_ENABLE_PAYMENT_DRAFTS": "1"}, true, false},
+		{"enabled same key", map[string]string{"REVOLUT_ENABLE_PAYMENT_DRAFTS": "1", "REVOLUT_WRITE_API_KEY": "k"}, true, false},
+		{"enabled sandbox distinct", map[string]string{"REVOLUT_ENABLE_PAYMENT_DRAFTS": "1", "REVOLUT_WRITE_API_KEY": "w"}, false, true},
+		{"production no flag", map[string]string{"REVOLUT_ENV": "production", "REVOLUT_ENABLE_PAYMENT_DRAFTS": "1", "REVOLUT_WRITE_API_KEY": "w"}, true, false},
+		{"production with flag", map[string]string{"REVOLUT_ENV": "production", "REVOLUT_ENABLE_PAYMENT_DRAFTS": "1", "REVOLUT_WRITE_API_KEY": "w", "REVOLUT_ALLOW_PRODUCTION_WRITES": "1"}, false, true},
+		{"true rejected", map[string]string{"REVOLUT_ENABLE_PAYMENT_DRAFTS": "true", "REVOLUT_WRITE_API_KEY": "w"}, true, false},
+		{"yes rejected", map[string]string{"REVOLUT_ENABLE_PAYMENT_DRAFTS": "yes", "REVOLUT_WRITE_API_KEY": "w"}, true, false},
+		{"bad prod flag rejected", map[string]string{"REVOLUT_ALLOW_PRODUCTION_WRITES": "true"}, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := map[string]string{"REVOLUT_API_KEY": "k"}
+			for k, v := range tc.env {
+				m[k] = v
+			}
+			c, err := Load(env(m))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
+			}
+			if err != nil {
+				if strings.Contains(err.Error(), "REVOLUT_API_KEY=") || strings.Contains(err.Error(), "w\"") {
+					t.Fatalf("error leaks key: %v", err)
+				}
+				return
+			}
+			if c.EnableDrafts != tc.enabled {
+				t.Fatalf("EnableDrafts=%v", c.EnableDrafts)
+			}
+		})
+	}
+}
+
+func TestWriteKeyRedacted(t *testing.T) {
+	const wk = "write-secret-xyz"
+	c, err := Load(env(map[string]string{"REVOLUT_API_KEY": "k", "REVOLUT_WRITE_API_KEY": wk}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := fmt.Sprintf("%v %+v %#v", c, c, c)
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("cfg", "cfg", c, "wk", c.WriteKey)
+	if strings.Contains(out, wk) || strings.Contains(buf.String(), wk) {
+		t.Fatalf("write key leaked: %s %s", out, buf.String())
+	}
+}
+
+func TestPolicyPathDefaultAndOverride(t *testing.T) {
+	c, _ := Load(env(map[string]string{"REVOLUT_API_KEY": "k", "REVOLUT_MCP_POLICY": "/tmp/p.json"}))
+	if c.PolicyPath != "/tmp/p.json" {
+		t.Fatalf("got %q", c.PolicyPath)
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	c, _ = Load(env(map[string]string{"REVOLUT_API_KEY": "k"}))
+	if c.PolicyPath != filepath.Join(dir, "revolut-mcp", "policy.json") {
+		t.Fatalf("got %q", c.PolicyPath)
+	}
+}

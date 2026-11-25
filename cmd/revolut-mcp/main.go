@@ -1,8 +1,9 @@
-// Command revolut-mcp is a stdio MCP server (read-only towards Revolut) for the Revolut Business API.
+// Command revolut-mcp is a stdio MCP server (read-only towards Revolut unless payment drafts are enabled) for the Revolut Business API.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/firasmosbehi/revolut-mcp/internal/audit"
 	"github.com/firasmosbehi/revolut-mcp/internal/config"
 	"github.com/firasmosbehi/revolut-mcp/internal/mcpserver"
+	"github.com/firasmosbehi/revolut-mcp/internal/policy"
 	"github.com/firasmosbehi/revolut-mcp/internal/revolut"
 	"github.com/firasmosbehi/revolut-mcp/internal/service"
 	"github.com/firasmosbehi/revolut-mcp/internal/store"
@@ -57,6 +59,16 @@ func run() error {
 	}()
 
 	svc := service.New(revolut.New(cfg.BaseURL, cfg.APIKey, nil)).WithStore(st, cfg.ExportDir)
+	if cfg.EnableDrafts {
+		pol, err := policy.Load(cfg.PolicyPath)
+		if err != nil {
+			return fmt.Errorf("payment draft policy: %w", err)
+		}
+		svc.WithDrafts(revolut.NewDraftWriter(cfg.BaseURL, cfg.WriteKey, nil), pol)
+		if !svc.DraftsEnabled() {
+			return errors.New("payment drafts could not be enabled")
+		}
+	}
 	slog.Info("starting", "env", cfg.Env)
 	return mcpserver.New(svc, log).Run(ctx, &mcp.StdioTransport{})
 }

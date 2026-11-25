@@ -1,6 +1,7 @@
 package revolut
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,9 +24,10 @@ const (
 )
 
 type Client struct {
-	base string
-	key  config.Secret
-	hc   *http.Client
+	base   string
+	key    config.Secret
+	hc     *http.Client
+	writer bool // set only by NewDraftWriter
 }
 
 // New builds a client. A nil hc gets a 30 s timeout.
@@ -39,6 +41,7 @@ func New(baseURL string, key config.Secret, hc *http.Client) *Client {
 type APIError struct {
 	Status           int
 	ErrorID, Message string
+	keyEnv           string
 }
 
 func (e *APIError) Error() string {
@@ -50,7 +53,11 @@ func (e *APIError) Error() string {
 		s += ": " + e.Message
 	}
 	if e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden {
-		s += " (check REVOLUT_API_KEY and the key's permissions)"
+		env := e.keyEnv
+		if env == "" {
+			env = "REVOLUT_API_KEY"
+		}
+		s += " (check " + env + " and the key's permissions)"
 	}
 	return s
 }
@@ -111,44 +118,75 @@ func (c *Client) GetRate(ctx context.Context, from, to string, amount *decimal.D
 }
 
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	_, err := c.do(ctx, http.MethodGet, path, q, nil, out)
+	return err
+}
+
+// do is the only function that performs HTTP. Writes are refused before any
+// I/O unless this is a draft writer and the call is on its tiny allowlist.
+// It returns the final HTTP status; out == nil or a 204 skips body decoding.
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, body, out any) (int, error) {
+	if err := c.checkWrite(method, path); err != nil {
+		return 0, err
+	}
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return 0, fmt.Errorf("revolut: encode request: %w", err)
+		}
+	}
 	u := c.base + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
 	for attempt := 1; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		var rd io.Reader
+		if payload != nil {
+			rd = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, u, rd)
 		if err != nil {
-			return fmt.Errorf("revolut: build request: %w", err)
+			return 0, fmt.Errorf("revolut: build request: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+c.key.Reveal())
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "revolut-mcp")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		resp, err := c.hc.Do(req)
 		if err != nil {
-			return fmt.Errorf("revolut: GET %s: %w", path, err)
+			return 0, fmt.Errorf("revolut: %s %s: %w", method, path, err)
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		rb, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
 		if rerr != nil {
-			return fmt.Errorf("revolut: read response: %w", rerr)
+			return resp.StatusCode, fmt.Errorf("revolut: read response: %w", rerr)
 		}
 		if resp.StatusCode/100 == 2 {
-			if err := json.Unmarshal(body, out); err != nil {
-				return fmt.Errorf("revolut: decode %s: %w", path, err)
+			if out != nil && resp.StatusCode != http.StatusNoContent {
+				if err := json.Unmarshal(rb, out); err != nil {
+					return resp.StatusCode, fmt.Errorf("revolut: decode %s: %w", path, err)
+				}
 			}
-			return nil
+			return resp.StatusCode, nil
 		}
-		ae := &APIError{Status: resp.StatusCode}
+		ae := &APIError{Status: resp.StatusCode, keyEnv: c.keyEnv()}
 		var eb struct {
 			ErrorID string `json:"error_id"`
 			Message string `json:"message"`
 		}
-		if json.Unmarshal(body, &eb) == nil {
+		if json.Unmarshal(rb, &eb) == nil {
 			ae.ErrorID, ae.Message = redact.CleanText(eb.ErrorID), redact.CleanText(eb.Message)
 		}
-		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
+		retryable := resp.StatusCode == http.StatusTooManyRequests
+		if method != http.MethodPost && resp.StatusCode == http.StatusServiceUnavailable {
+			// A POST may have been applied before a 5xx, and has no idempotency key.
+			retryable = true
+		}
 		if !retryable || attempt >= maxAttempts {
-			return ae
+			return resp.StatusCode, ae
 		}
 		wait := time.Second
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
@@ -158,8 +196,32 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return fmt.Errorf("revolut: %w", ctx.Err())
+			return 0, fmt.Errorf("revolut: %w", ctx.Err())
 		case <-t.C:
 		}
 	}
+}
+
+func (c *Client) keyEnv() string {
+	if c.writer {
+		return "REVOLUT_WRITE_API_KEY"
+	}
+	return "REVOLUT_API_KEY"
+}
+
+// checkWrite is the single choke point for non-read requests.
+func (c *Client) checkWrite(method, path string) error {
+	if method == http.MethodGet || method == http.MethodHead {
+		return nil
+	}
+	if !c.writer {
+		return fmt.Errorf("revolut: %s %s refused: read-only client", method, path)
+	}
+	if method == http.MethodPost && path == "/payment-drafts" {
+		return nil
+	}
+	if id, ok := strings.CutPrefix(path, "/payment-drafts/"); ok && method == http.MethodDelete && validID(id) {
+		return nil
+	}
+	return fmt.Errorf("revolut: %s %s refused: not an allowed draft operation", method, path)
 }

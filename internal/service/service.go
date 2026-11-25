@@ -12,6 +12,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/firasmosbehi/revolut-mcp/internal/policy"
 	"github.com/firasmosbehi/revolut-mcp/internal/revolut"
 	"github.com/firasmosbehi/revolut-mcp/internal/store"
 )
@@ -40,6 +41,10 @@ type Service struct {
 	api       API
 	store     *store.Store
 	exportDir string
+	drafts    DraftsAPI
+	policy    *policy.Policy
+	now       func() time.Time // test clock; nil means time.Now
+	createTO  time.Duration    // test override of draftTimeout; 0 means default
 }
 
 func New(api API) *Service { return &Service{api: api} }
