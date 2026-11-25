@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/firasmosbehi/revolut-mcp/internal/store"
+	"github.com/shopspring/decimal"
 )
 
 var (
@@ -137,5 +138,37 @@ func TestAnomaliesNeverMixCurrencies(t *testing.T) {
 	as := DetectAnomalies(txs, a0.AddDate(0, 0, 99), aTo)
 	if len(as) != 1 || as[0].Currency != "GBP" {
 		t.Fatalf("%+v", as)
+	}
+}
+
+func spreadHist() []store.Tx {
+	var out []store.Tx
+	for i, amt := range []string{"-5", "-8", "-10", "-10", "-12", "-15"} {
+		t := tx(amt, "GBP", "cafe", a0.AddDate(0, 0, 2*i).Format(time.RFC3339))
+		t.ID = fmt.Sprintf("spread-%d", i)
+		out = append(out, t)
+	}
+	return out
+}
+
+func TestLargeAmountUsesMAD(t *testing.T) {
+	// median 10, MAD 2 (even count): bound is 10+5*2=20, above the 2x-median floor of 20.
+	from := a0.AddDate(0, 0, 50)
+	if as := DetectAnomalies(append(spreadHist(), late("-20", "GBP", "cafe", 100)), from, aTo); len(as) != 0 {
+		t.Fatalf("20 is not above the MAD bound: %+v", as)
+	}
+	if as := DetectAnomalies(append(spreadHist(), late("-21", "GBP", "cafe", 100)), from, aTo); len(as) != 1 || as[0].Rule != "large_amount" {
+		t.Fatalf("21: %+v", as)
+	}
+}
+
+func TestMedianMADEvenCount(t *testing.T) {
+	xs := []decimal.Decimal{decimal.NewFromInt(15), decimal.NewFromInt(5), decimal.NewFromInt(10), decimal.NewFromInt(12), decimal.NewFromInt(8), decimal.NewFromInt(10)}
+	m := median(xs)
+	if !m.Equal(decimal.NewFromInt(10)) || !mad(xs, m).Equal(decimal.NewFromInt(2)) {
+		t.Fatalf("median %s mad %s", m, mad(xs, m))
+	}
+	if g := median(xs[:4]); !g.Equal(decimal.NewFromInt(11)) { // sorted 5,10,12,15
+		t.Fatalf("median %s", g)
 	}
 }
