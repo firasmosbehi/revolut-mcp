@@ -43,14 +43,50 @@ func MaskIBAN(s string) string {
 var ibanRunRe = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,3})?\b`)
 var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// MaskIBANs masks every IBAN-shaped run in s (case-insensitive, spaces/dashes allowed). UUIDs are left intact.
-func MaskIBANs(s string) string {
+var (
+	wholeIBANRe = regexp.MustCompile(`^[A-Za-z]{2}[0-9]{2}[A-Za-z0-9]{11,30}$`)
+	tokenSepRe  = regexp.MustCompile(`[_/.]`)
+)
+
+func maskRuns(s string) string {
 	return ibanRunRe.ReplaceAllStringFunc(s, func(m string) string {
 		if uuidRe.MatchString(m) {
 			return m
 		}
-		return MaskIBAN(strings.NewReplacer(" ", "", "-", "").Replace(m))
+		c := strings.NewReplacer(" ", "", "-", "").Replace(m)
+		if len(c) < 15 { // shortest real IBAN (NO) is 15
+			return m
+		}
+		return MaskIBAN(c)
 	})
+}
+
+// MaskIBANs masks IBAN-shaped text in s, failing closed. If s as a whole is an
+// IBAN with any separators (spaces, tabs, NBSP, dots, dashes, underscores,
+// slashes) it is masked; otherwise every IBAN-shaped run is masked, also within
+// each _ / . separated token. UUIDs are left intact.
+func MaskIBANs(s string) string {
+	if !uuidRe.MatchString(s) {
+		stripped := strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return -1
+		}, s)
+		if wholeIBANRe.MatchString(stripped) {
+			return MaskIBAN(stripped)
+		}
+	}
+	seps := tokenSepRe.FindAllString(s, -1)
+	toks := tokenSepRe.Split(s, -1)
+	var b strings.Builder
+	for i, t := range toks {
+		b.WriteString(maskRuns(t))
+		if i < len(seps) {
+			b.WriteString(seps[i])
+		}
+	}
+	return b.String()
 }
 
 // MaskCard returns "**** " followed by the last 4 characters.

@@ -104,7 +104,7 @@ func redactValue(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, val := range x {
-			out[k] = redactValue(val)
+			out[redact.MaskIBANs(k)] = redactValue(val)
 		}
 		return out
 	case []any:

@@ -201,3 +201,13 @@ func TestRecordUnloggableArgsStillWritten(t *testing.T) {
 		t.Errorf("args = %v", lines[0]["args"])
 	}
 }
+
+func TestRecordMasksIBANMapKeys(t *testing.T) {
+	l, path := openTemp(t)
+	l.Record("t", map[string]any{"DE89370400440532013000": 1}, "ok", nil)
+	_ = l.Close()
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), "DE89370400440532013000") {
+		t.Errorf("key leaked: %s", raw)
+	}
+}

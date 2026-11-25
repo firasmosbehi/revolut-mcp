@@ -99,3 +99,27 @@ func TestCleanTextMasksIBAN(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestMaskIBANsOddSeparators(t *testing.T) {
+	masked := "DE89**************3000"
+	for _, in := range []string{"DE89.3704.0044.0532.0130.00", "DE89\t3704  0044 0532 0130 00", "DE89 3704 0044 0532 0130 00"} {
+		if got := MaskIBANs(in); got != masked {
+			t.Errorf("MaskIBANs(%q) = %q", in, got)
+		}
+	}
+	if got := MaskIBANs("ref_DE89370400440532013000"); strings.Contains(got, "3704") {
+		t.Errorf("glued leaked: %q", got)
+	}
+	if got := MaskIBANs("pay gb33-bukb-2020-1555-5555-55 now"); strings.Contains(got, "bukb") || !strings.HasPrefix(got, "pay ") || !strings.HasSuffix(got, " now") {
+		t.Errorf("got %q", got)
+	}
+	if got := MaskIBANs("Invoice AB12-3456-7890"); got != "Invoice AB12-3456-7890" {
+		t.Errorf("short run masked: %q", got)
+	}
+	if got := MaskIBANs("NO9386011117947"); got != "NO93*******7947" {
+		t.Errorf("got %q", got)
+	}
+	if got := MaskIBANs("ab12cdef-1234-4abc-8def-0123456789ab"); got != "ab12cdef-1234-4abc-8def-0123456789ab" {
+		t.Errorf("uuid changed: %q", got)
+	}
+}
