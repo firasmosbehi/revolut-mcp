@@ -2,6 +2,7 @@ package revolut
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -160,5 +161,23 @@ func TestCtxCancelDuringBackoff(t *testing.T) {
 	start := time.Now()
 	if _, err := c.ListAccounts(ctx); err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+func TestServerErrorTextCleaned(t *testing.T) {
+	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error_id":"e\u001b[2J1","message":"bad\u001b[2J\n` + strings.Repeat("x", 1000) + `"}`))
+	})
+	_, err := c.ListAccounts(context.Background())
+	if err == nil {
+		t.Fatal("want error")
+	}
+	var ae *APIError
+	if !errors.As(err, &ae) {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(err.Error(), "\x1b\n") || len([]rune(ae.Message)) > 201 {
+		t.Errorf("not cleaned: %q", err.Error())
 	}
 }

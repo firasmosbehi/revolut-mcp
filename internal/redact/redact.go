@@ -38,6 +38,21 @@ func MaskIBAN(s string) string {
 	return string(r[:4]) + strings.Repeat("*", len(r)-8) + string(r[len(r)-4:])
 }
 
+// ponytail: separators only between groups of 4 so a following word (e.g. " now") is not swallowed;
+// a word right after an IBAN that ends on a 4-group boundary can still be absorbed (over-masking, never under-masking).
+var ibanRunRe = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,3})?\b`)
+var uuidRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// MaskIBANs masks every IBAN-shaped run in s (case-insensitive, spaces/dashes allowed). UUIDs are left intact.
+func MaskIBANs(s string) string {
+	return ibanRunRe.ReplaceAllStringFunc(s, func(m string) string {
+		if uuidRe.MatchString(m) {
+			return m
+		}
+		return MaskIBAN(strings.NewReplacer(" ", "", "-", "").Replace(m))
+	})
+}
+
 // MaskCard returns "**** " followed by the last 4 characters.
 // Inputs shorter than 5 characters (after removing spaces) return "****".
 func MaskCard(s string) string {
@@ -50,7 +65,8 @@ func MaskCard(s string) string {
 
 // CleanText removes ANSI escapes, control, invisible and private-use
 // characters, collapses whitespace to single spaces, trims, and caps the
-// result at 200 runes plus "…". It does not censor content.
+// result at 200 runes plus "…". IBAN-shaped runs are masked before the cap so
+// a cut cannot expose half of one. It does not otherwise censor content.
 func CleanText(s string) string {
 	s = ansiRe.ReplaceAllString(s, "")
 	s = strings.Map(func(r rune) rune {
@@ -59,7 +75,7 @@ func CleanText(s string) string {
 		}
 		return r
 	}, s)
-	r := []rune(strings.Join(strings.Fields(s), " "))
+	r := []rune(MaskIBANs(strings.Join(strings.Fields(s), " ")))
 	if len(r) > maxTextRunes {
 		return strings.TrimSpace(string(r[:maxTextRunes])) + "…"
 	}

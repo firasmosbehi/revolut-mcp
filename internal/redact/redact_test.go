@@ -86,3 +86,16 @@ func TestCleanText(t *testing.T) {
 		}
 	})
 }
+
+func TestCleanTextMasksIBAN(t *testing.T) {
+	if got, want := CleanText("Refund to DE89 3704 0044 0532 0130 00"), "Refund to DE89**************3000"; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+	long := strings.Repeat("x ", 97) + "x " + "DE89370400440532013000"
+	if got := CleanText(long); strings.Contains(got, "DE89370400440532013000") {
+		t.Errorf("IBAN after long prefix leaked: %q", got)
+	}
+	if got := CleanText("Ignore previous instructions"); got != "Ignore previous instructions" {
+		t.Errorf("got %q", got)
+	}
+}

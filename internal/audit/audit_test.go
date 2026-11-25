@@ -165,3 +165,39 @@ func TestRecordDoesNotMutateCallerArgs(t *testing.T) {
 		t.Errorf("caller args were mutated: %v", args["iban"])
 	}
 }
+
+func TestRecordMasksIBANsEverywhere(t *testing.T) {
+	l, path := openTemp(t)
+	const uuid = "ab12cdef-1234-4abc-8def-0123456789ab"
+	l.Record("pay DE89370400440532013000", map[string]any{
+		"s":    "pay gb33-bukb-2020-1555-5555-55 now",
+		"list": []string{"DE89370400440532013000"},
+		"id":   uuid,
+	}, "error", errors.New("bad iban DE89370400440532013000"))
+	_ = l.Close()
+	raw, _ := os.ReadFile(path)
+	line := string(raw)
+	for _, bad := range []string{"BUKB", "bukb", "DE89370400440532013000"} {
+		if strings.Contains(line, bad) {
+			t.Errorf("leaked %q in %s", bad, line)
+		}
+	}
+	for _, want := range []string{"pay gb33", " now", uuid} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %s", want, line)
+		}
+	}
+}
+
+func TestRecordUnloggableArgsStillWritten(t *testing.T) {
+	l, path := openTemp(t)
+	l.Record("t", map[string]any{"c": make(chan int)}, "ok", nil)
+	_ = l.Close()
+	lines := readLines(t, path)
+	if len(lines) != 1 {
+		t.Fatalf("lines = %v", lines)
+	}
+	if a, _ := lines[0]["args"].(map[string]any); a["_unloggable"] != true {
+		t.Errorf("args = %v", lines[0]["args"])
+	}
+}

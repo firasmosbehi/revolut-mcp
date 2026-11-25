@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/firasmosbehi/revolut-mcp/internal/config"
+	"github.com/firasmosbehi/revolut-mcp/internal/redact"
 	"github.com/shopspring/decimal"
 )
 
@@ -143,7 +144,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 			Message string `json:"message"`
 		}
 		if json.Unmarshal(body, &eb) == nil {
-			ae.ErrorID, ae.Message = eb.ErrorID, eb.Message
+			ae.ErrorID, ae.Message = redact.CleanText(eb.ErrorID), redact.CleanText(eb.Message)
 		}
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
 		if !retryable || attempt >= maxAttempts {

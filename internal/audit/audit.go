@@ -9,15 +9,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/firasmosbehi/revolut-mcp/internal/redact"
 )
-
-var ibanRe = regexp.MustCompile(`^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$`)
 
 // Log is an append-only audit log. Safe for concurrent use.
 type Log struct {
@@ -56,12 +52,12 @@ func Open(path string) (*Log, error) {
 func (l *Log) Record(tool string, args map[string]any, status string, err error) {
 	e := entry{
 		TS:     time.Now().UTC().Format(time.RFC3339),
-		Tool:   tool,
-		Args:   redactValue(args),
+		Tool:   redact.MaskIBANs(tool),
+		Args:   redactValue(roundTrip(args)),
 		Status: status,
 	}
 	if err != nil {
-		e.Error = err.Error()
+		e.Error = redact.MaskIBANs(err.Error())
 	}
 	line, merr := json.Marshal(e)
 	if merr != nil {
@@ -87,6 +83,20 @@ func (l *Log) Close() error {
 	return nil
 }
 
+// roundTrip normalises args to plain JSON types (so typed slices and structs
+// are walked too). On failure it returns a marker; the line is still written.
+func roundTrip(args map[string]any) any {
+	b, err := json.Marshal(args)
+	if err != nil {
+		return map[string]any{"_unloggable": true}
+	}
+	var v any
+	if json.Unmarshal(b, &v) != nil {
+		return map[string]any{"_unloggable": true}
+	}
+	return v
+}
+
 // redactValue returns a copy of v with IBAN-shaped strings masked. The
 // caller's maps and slices are never modified.
 func redactValue(v any) any {
@@ -104,10 +114,7 @@ func redactValue(v any) any {
 		}
 		return out
 	case string:
-		if ibanRe.MatchString(strings.ReplaceAll(x, " ", "")) {
-			return redact.MaskIBAN(x)
-		}
-		return x
+		return redact.MaskIBANs(x)
 	default:
 		return v
 	}
