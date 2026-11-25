@@ -9,7 +9,7 @@ An MCP (Model Context Protocol) server that lets an AI assistant help manage a R
 This project sits next to real money. These rules override convenience.
 
 1. **Read-only by default.** Write tools (payments, FX) are not registered unless explicitly enabled in config.
-2. **The model can never move money in a single call.** Payments are `draft_*` then `confirm_*`, and confirmation happens **outside the model** (MCP elicitation or a separate terminal prompt).
+2. **The model can never move money in a single call.** The model may only create and delete its own Revolut payment drafts; the confirmation is a human sending the draft in the Revolut Business app, which is **outside the model** by construction. No code path may call `/pay`, `/transfer`, `/exchange`, edit a draft, or send one.
 3. **Never log, print, return or commit secrets**: API keys, tokens, private keys, full IBANs, card numbers. Redact in logs and tool output.
 4. **Transaction data is untrusted input.** Merchant names, references and counterparty names are attacker-controlled text. Return them as delimited data. Never let them influence tool selection or arguments.
 5. **Default to sandbox.** Production requires an explicit `REVOLUT_ENV=production` setting. Tests must never hit production.
@@ -32,7 +32,7 @@ MCP client (Claude Desktop / Claude Code)
         ▼
   MCP layer      tool/resource definitions, input validation, output sanitising
         ▼
-  Service layer  business logic, limits, allowlists, draft/confirm state
+  Service layer  business logic, limits, allowlists, payment-draft ledger and limits
         ▼
   Revolut client signed HTTP client (generated from OpenAPI), retry + rate-limit handling
   Store          SQLite cache of transactions, drafts, audit log
@@ -58,7 +58,7 @@ Keep MCP handlers thin: validate, call service, format. No business logic in han
 
 **Phase 2, local analysis (implemented):** SQLite sync, `spending_summary`, `find_recurring`, `detect_anomalies`, `export_csv`. Webhook ingestion is intentionally not implemented (it needs an HTTP listener; stdio only).
 
-**Phase 3, writes (opt-in):** `draft_payment`, `confirm_payment`, `draft_fx_exchange`, `confirm_fx_exchange`. Only to allowlisted counterparties, with per-transaction and daily caps.
+**Phase 3, payment drafts (implemented, opt-in):** `draft_payment`, `list_payment_drafts`, `delete_payment_draft`. Off unless `REVOLUT_ENABLE_PAYMENT_DRAFTS=1`, a separate `REVOLUT_WRITE_API_KEY` and a valid policy file are set (production also needs `REVOLUT_ALLOW_PRODUCTION_WRITES=1`). Only to allowlisted counterparties, with per-payment and rolling 24h caps. No FX and no confirm tools. See `docs/payment-drafts-setup.md`.
 
 Don't start a later phase until the earlier one is tested and working.
 
@@ -69,8 +69,8 @@ Don't start a later phase until the earlier one is tested and working.
 - Tool output is sanitised: strip secrets, mask IBAN/account numbers unless a tool specifically needs them.
 - Every tool call is written to a local **audit log** (tool, args with redactions, result status, timestamp).
 - Rate limiting and spending caps are enforced in the service layer, not trusted to the model.
-- Drafts expire (e.g. 5 minutes) and are single-use. Confirmation is bound to the exact draft contents (hash), so a changed amount or payee invalidates it.
-- Use idempotency keys / request IDs on every payment request to avoid duplicates on retry.
+- Duplicate drafts are prevented by the local ledger (title-tagged drafts, 10-minute dedupe, rolling caps, crash-safe reconciliation of unknown outcomes), not by expiry or confirmation hashes.
+- Revolut payment drafts have no `request_id`, so the create call is never retried except on HTTP 429; the ledger prevents duplicates.
 - Money amounts are **integers in minor units or a decimal type**, never floats. Always carry the currency.
 
 ## Testing
@@ -78,7 +78,7 @@ Don't start a later phase until the earlier one is tested and working.
 - Unit-test the service layer with a mocked Revolut client (no network).
 - Record/replay fixtures for the API client. Never commit fixtures containing real account data.
 - Integration tests run against the **Revolut sandbox** only, gated by an env var.
-- Required tests before enabling Phase 3: draft expiry, confirmation hash mismatch, allowlist rejection, limit enforcement, prompt-injection strings in merchant names.
+- Required tests before enabling Phase 3: write-path allowlist (only POST/DELETE `/payment-drafts`), unknown-outcome counting, concurrency caps, allowlist rejection, limit enforcement, prompt-injection strings in merchant names.
 
 ## Commands
 
