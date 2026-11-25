@@ -129,7 +129,7 @@
   - `func New(api API) *Service`
   - `func ParseRange(from, to string, now time.Time) (time.Time, time.Time, error)` accepts `YYYY-MM-DD` or RFC 3339 and returns UTC. The default range is the last 30 days. It errors on `from > to` and on spans longer than 366 days.
   - `type TxFilter{From, To, Account, Merchant, Counterparty, State string; MinAmount, MaxAmount *decimal.Decimal; Limit int}`. `Limit` defaults to 100 and is capped at 1000.
-  - `(*Service) Transactions(ctx, TxFilter) ([]TxView, error)` pages backwards (each request's `To` is the oldest `CreatedAt` in the previous page, deduplicated by ID) until `Limit` matches or a page returns fewer than `count`. Merchant and counterparty match as case-insensitive substrings. Amount filters compare the absolute value of the first leg's amount.
+  - `(*Service) Transactions(ctx, TxFilter) ([]TxView, error)` pages backwards (each request's `To` is the oldest `CreatedAt` in the previous page, deduplicated by ID) until `Limit` matches or a page returns fewer than `count`. Merchant and counterparty match as case-insensitive substrings. Amount filters compare the absolute value of the queried account's leg amount (first leg if no account filter).
   - Views (output shape; money as decimal strings):
     - `AccountView{ID, Name, Currency, Balance, State}`
     - `TxView{ID, Type, State, CreatedAt, Amount, Currency, Fee, Merchant, Reference, Counterparty, Card}`. `Merchant`, `Reference` and `Counterparty` pass through `redact.CleanText`. `Card` passes through `redact.MaskCard`.
