@@ -111,8 +111,13 @@ func TestCreateDraftRequires201AndID(t *testing.T) {
 			rw.WriteHeader(201)
 			rw.Write([]byte(`{"id":"a/../b"}`))
 		},
-		"200":  func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte(`{"id":"x"}`)) },
-		"noid": func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{}`)) },
+		"null":  func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{"id":null}`)) },
+		"true":  func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{"id":true}`)) },
+		"false": func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{"id":false}`)) },
+		"obj":   func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{"id":{}}`)) },
+		"arr":   func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{"id":[]}`)) },
+		"200":   func(rw http.ResponseWriter, r *http.Request) { rw.Write([]byte(`{"id":"x"}`)) },
+		"noid":  func(rw http.ResponseWriter, r *http.Request) { rw.WriteHeader(201); rw.Write([]byte(`{}`)) },
 	} {
 		w, _ := newWriter(t, h)
 		if id, err := w.CreatePaymentDraft(context.Background(), sampleReq("1")); err == nil {

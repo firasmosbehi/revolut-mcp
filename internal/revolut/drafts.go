@@ -1,6 +1,7 @@
 package revolut
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/firasmosbehi/revolut-mcp/internal/config"
@@ -93,7 +93,18 @@ func (w *DraftWriter) CreatePaymentDraft(ctx context.Context, r PaymentDraftRequ
 		return "", fmt.Errorf("revolut: create draft: unexpected HTTP %d", status)
 	}
 	// The spec types the id as string or number.
-	id := strings.Trim(string(out.ID), `"`)
+	// Only a JSON string or number is accepted; null, bool, object and array are not ids.
+	var id string
+	if raw := bytes.TrimSpace(out.ID); len(raw) > 0 {
+		switch {
+		case raw[0] == '"':
+			if json.Unmarshal(raw, &id) != nil {
+				id = ""
+			}
+		case raw[0] == '-' || (raw[0] >= '0' && raw[0] <= '9'):
+			id = string(raw)
+		}
+	}
 	if !validID(id) {
 		return "", errors.New("revolut: create draft: response id missing or malformed")
 	}
