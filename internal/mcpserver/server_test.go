@@ -155,12 +155,53 @@ func TestInjectionMerchantIsData(t *testing.T) {
 	if len(out.Transactions) != 1 || out.Transactions[0].Merchant != injection {
 		t.Fatalf("merchant not verbatim in field: %s", b)
 	}
-	data, err := os.ReadFile(auditPath)
+	lines := auditLines(t, auditPath)
+	if len(lines) != 1 || !strings.Contains(lines[0], `"tool":"list_transactions"`) || !strings.Contains(lines[0], `"status":"ok"`) {
+		t.Fatalf("audit lines = %q", lines)
+	}
+}
+
+func auditLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(strings.TrimSpace(string(data)), "\n") + 1; n != 1 {
-		t.Fatalf("audit lines = %d, want 1: %s", n, data)
+	var out []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(l) != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func TestRejectedCallIsAudited(t *testing.T) {
+	cases := []struct {
+		name, tool string
+		args       map[string]any
+		wantErr    bool
+	}{
+		{"unknown field", "list_accounts", map[string]any{"foo": 1}, true},
+		{"unknown tool", "confirm_payment", map[string]any{}, true},
+		{"success", "list_accounts", map[string]any{}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cs, auditPath := setup(t, &fakeAPI{})
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: c.tool, Arguments: c.args})
+			if failed := err != nil || res.IsError; failed != c.wantErr {
+				t.Fatalf("failed=%v err=%v", failed, err)
+			}
+			lines := auditLines(t, auditPath)
+			want := `"status":"ok"`
+			if c.wantErr {
+				want = `"status":"error"`
+			}
+			if len(lines) != 1 || !strings.Contains(lines[0], `"tool":"`+c.tool+`"`) || !strings.Contains(lines[0], want) {
+				t.Fatalf("audit lines = %q", lines)
+			}
+		})
 	}
 }
 
@@ -183,7 +224,7 @@ func TestStatementResource(t *testing.T) {
 		!q.To.Equal(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("query = %+v", q)
 	}
-	for _, bad := range []string{"revolut://statement/acc1/2026-13", "revolut://statement/acc1/feb"} {
+	for _, bad := range []string{"revolut://statement/acc1/2026-13", "revolut://statement/acc1/feb", "revolut://statement//2026-02", "revolut://statement/" + strings.Repeat("a", 65) + "/2026-02"} {
 		if _, err := cs.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: bad}); err == nil {
 			t.Errorf("%s: want error", bad)
 		}

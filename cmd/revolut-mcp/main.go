@@ -36,7 +36,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("open audit log: %w", err)
 	}
-	defer log.Close()
+	defer func() {
+		if err := log.Close(); err != nil {
+			slog.Error("close audit log", "err", err)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -59,62 +59,62 @@ type counterpartiesOut struct {
 	Counterparties []service.CounterpartyView `json:"counterparties"`
 }
 
-// tool wires one handler: call, audit exactly once, return the output.
-func tool[In, Out any](s *mcp.Server, name, desc string, log *audit.Log,
-	args func(In) map[string]any, call func(context.Context, In) (Out, error)) {
+// tool registers one read-only tool; auditing happens in auditMiddleware.
+func tool[In, Out any](s *mcp.Server, name, desc string, call func(context.Context, In) (Out, error)) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: name, Description: desc + common,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		out, err := call(ctx, in)
-		status := "ok"
-		if err != nil {
-			status = "error"
-		}
-		log.Record(name, args(in), status, err)
 		return nil, out, err
 	})
 }
 
-// set adds k=v when v is non-zero, keeping audit args plain strings/numbers.
-func set(m map[string]any, k string, v any) {
-	switch x := v.(type) {
-	case string:
-		if x == "" {
-			return
-		}
-	case int:
-		if x == 0 {
-			return
+// auditMiddleware records exactly one audit line per tools/call and
+// resources/read, including calls the SDK rejects before any handler runs.
+func auditMiddleware(log *audit.Log) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			res, err := next(ctx, method, req)
+			switch p := req.GetParams().(type) {
+			case *mcp.CallToolParamsRaw:
+				args := map[string]any{}
+				if len(p.Arguments) > 0 && json.Unmarshal(p.Arguments, &args) != nil {
+					args = map[string]any{"_raw": "unparseable"}
+				}
+				if r, ok := res.(*mcp.CallToolResult); ok && r != nil && r.IsError && err == nil {
+					err = errors.New(firstText(r))
+				}
+				log.Record(p.Name, args, status(err), err)
+			case *mcp.ReadResourceParams:
+				// the URI goes in args so Record's redaction applies to it
+				log.Record("resource:read", map[string]any{"uri": p.URI}, status(err), err)
+			}
+			return res, err
 		}
 	}
-	m[k] = v
+}
+
+func firstText(r *mcp.CallToolResult) string {
+	for _, c := range r.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			return t.Text
+		}
+	}
+	return "tool error"
 }
 
 func New(svc *service.Service, log *audit.Log) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "revolut-mcp", Version: "0.1.0"}, nil)
+	s.AddReceivingMiddleware(auditMiddleware(log))
 
-	tool(s, "list_accounts", "List the Revolut Business accounts with id, name, currency, balance and state.", log,
-		func(none) map[string]any { return map[string]any{} },
+	tool(s, "list_accounts", "List the Revolut Business accounts with id, name, currency, balance and state.",
 		func(ctx context.Context, _ none) (accountsOut, error) {
 			a, err := svc.Accounts(ctx)
 			return accountsOut{a}, err
 		})
 
-	tool(s, "list_transactions", "List transactions, newest first, optionally filtered by date range, account, merchant, counterparty, state and amount range.", log,
-		func(in listTxIn) map[string]any {
-			m := map[string]any{}
-			set(m, "from", in.From)
-			set(m, "to", in.To)
-			set(m, "account", in.Account)
-			set(m, "merchant", in.Merchant)
-			set(m, "counterparty", in.Counterparty)
-			set(m, "state", in.State)
-			set(m, "min_amount", in.MinAmount)
-			set(m, "max_amount", in.MaxAmount)
-			set(m, "limit", in.Limit)
-			return m
-		},
+	tool(s, "list_transactions", "List transactions, newest first, optionally filtered by date range, account, merchant, counterparty, state and amount range.",
 		func(ctx context.Context, in listTxIn) (listTxOut, error) {
 			f := service.TxFilter{
 				From: in.From, To: in.To, Account: in.Account, Merchant: in.Merchant,
@@ -131,25 +131,16 @@ func New(svc *service.Service, log *audit.Log) *mcp.Server {
 			return listTxOut{txs, len(txs)}, err
 		})
 
-	tool(s, "get_transaction", "Get one transaction by id.", log,
-		func(in getTxIn) map[string]any { return map[string]any{"id": in.ID} },
+	tool(s, "get_transaction", "Get one transaction by id.",
 		func(ctx context.Context, in getTxIn) (service.TxView, error) { return svc.Transaction(ctx, in.ID) })
 
-	tool(s, "list_counterparties", "List saved counterparties (payees). IBAN and account numbers are masked.", log,
-		func(none) map[string]any { return map[string]any{} },
+	tool(s, "list_counterparties", "List saved counterparties (payees). IBAN and account numbers are masked.",
 		func(ctx context.Context, _ none) (counterpartiesOut, error) {
 			c, err := svc.Counterparties(ctx)
 			return counterpartiesOut{c}, err
 		})
 
-	tool(s, "get_exchange_rate", "Get the current exchange rate (and fee) between two currencies, optionally for an amount.", log,
-		func(in rateIn) map[string]any {
-			m := map[string]any{}
-			set(m, "from", in.From)
-			set(m, "to", in.To)
-			set(m, "amount", in.Amount)
-			return m
-		},
+	tool(s, "get_exchange_rate", "Get the current exchange rate (and fee) between two currencies, optionally for an amount.",
 		func(ctx context.Context, in rateIn) (service.RateView, error) {
 			return svc.Rate(ctx, in.From, in.To, in.Amount)
 		})
@@ -159,7 +150,6 @@ func New(svc *service.Service, log *audit.Log) *mcp.Server {
 		Description: "Revolut Business accounts with balances (JSON). Read-only.",
 	}, func(ctx context.Context, r *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		a, err := svc.Accounts(ctx)
-		log.Record("resource:accounts_summary", map[string]any{}, status(err), err)
 		if err != nil {
 			return nil, err
 		}
@@ -173,19 +163,16 @@ func New(svc *service.Service, log *audit.Log) *mcp.Server {
 	}, func(ctx context.Context, r *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		uri := r.Params.URI
 		acc, month, err := parseStatementURI(uri)
-		if err == nil {
-			var txs []service.TxView
-			from := month.Format(time.RFC3339)
-			to := month.AddDate(0, 1, 0).Format(time.RFC3339)
-			txs, err = svc.Transactions(ctx, service.TxFilter{Account: acc, From: from, To: to, Limit: 1000})
-			log.Record("resource:statement", map[string]any{"account_id": acc, "month": month.Format("2006-01")}, status(err), err)
-			if err == nil {
-				return jsonResource(uri, listTxOut{txs, len(txs)})
-			}
+		if err != nil {
 			return nil, err
 		}
-		log.Record("resource:statement", map[string]any{"uri": uri}, "error", err)
-		return nil, err
+		txs, err := svc.Transactions(ctx, service.TxFilter{
+			Account: acc, From: month.Format(time.RFC3339), To: month.AddDate(0, 1, 0).Format(time.RFC3339), Limit: 1000,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return jsonResource(uri, listTxOut{txs, len(txs)})
 	})
 	return s
 }
