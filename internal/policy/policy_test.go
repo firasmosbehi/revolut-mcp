@@ -225,3 +225,15 @@ func TestReceiverAccountPinned(t *testing.T) {
 		t.Fatal("receiver account")
 	}
 }
+
+func TestLoadRejectsDuplicates(t *testing.T) {
+	caps := `"max_per_payment":{"EUR":"5"},"max_per_day":{"EUR":"5"}`
+	for _, b := range []string{
+		`{"allowed_counterparties":[{"id":"c","label":"A","account_id":"x"},{"id":"c","label":"B","account_id":"y"}],"allowed_source_accounts":["s"],` + caps + `}`,
+		`{"allowed_counterparties":[{"id":"c","label":"A"}],"allowed_source_accounts":["s","s"],` + caps + `}`,
+	} {
+		if _, err := Load(write(t, b)); err == nil {
+			t.Fatal("accepted duplicate")
+		}
+	}
+}

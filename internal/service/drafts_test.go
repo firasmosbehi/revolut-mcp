@@ -41,6 +41,9 @@ func (f *fakeDrafts) CreatePaymentDraft(ctx context.Context, r revolut.PaymentDr
 	f.mu.Unlock()
 	if f.onCreate != nil {
 		f.onCreate()
+		if err := ctx.Err(); err != nil { // honour ctx like the real client
+			return "", err
+		}
 	}
 	if f.createErr != nil {
 		return "", f.createErr
@@ -81,6 +84,7 @@ func draftSvc(t *testing.T) (*Service, *fakeDrafts, *store.Store) {
 	}
 	f := &fakeDrafts{getFound: map[string]bool{}}
 	s := New(&fakeAPI{}).WithStore(st, t.TempDir()).WithDrafts(f, pol)
+	s.now = func() time.Time { return now0 }
 	return s, f, st
 }
 
@@ -215,8 +219,22 @@ func TestCancelledCreateStillRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, _, _ := st.GetDraft(context.Background(), r.LedgerID)
-	if d.Status != store.DraftCreated && d.Status != store.DraftUnknown {
+	if d.Status != store.DraftCreated {
 		t.Fatalf("status %s", d.Status)
+	}
+}
+
+func TestReservationUsesFreshClock(t *testing.T) {
+	s, _, st := draftSvc(t)
+	late := now0.Add(10 * time.Minute)
+	s.now = func() time.Time { return late } // network calls "took" 10 minutes
+	r, err := s.DraftPayment(context.Background(), in("10"), now0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, _ := st.GetDraft(context.Background(), r.LedgerID)
+	if !d.CreatedAt.Equal(late) {
+		t.Fatalf("created_at %v, want %v", d.CreatedAt, late)
 	}
 }
 

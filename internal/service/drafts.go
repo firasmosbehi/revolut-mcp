@@ -137,14 +137,17 @@ func (s *Service) DraftPayment(ctx context.Context, in DraftPaymentInput, now ti
 	if !ok {
 		return DraftResult{}, errors.New("source account not found")
 	}
-	if _, err := s.resolveUnresolved(ctx, now); err != nil {
+	if _, err := s.resolveUnresolved(ctx, s.clock()); err != nil {
 		return DraftResult{}, fmt.Errorf("cannot verify existing drafts, nothing was created: %w", err)
 	}
 	maxDay, maxOpen := s.policy.Limits(in.Currency)
+	// Fresh clock: the network calls above may have taken a long time, and the
+	// ledger windows and resolveGrace must see the real reservation time.
+	reservedAt := s.clock()
 	row, dedup, err := s.store.ReserveDraft(ctx, store.LedgerDraft{
 		AccountID: in.AccountID, CounterpartyID: in.CounterpartyID, ReceiverAccountID: s.policy.ReceiverAccount(in.CounterpartyID),
 		Currency: in.Currency, Reference: in.Reference, ScheduleFor: in.ScheduleFor, Amount: amt,
-	}, store.Limits{MaxPerDay: maxDay, MaxOpen: maxOpen}, now, dedupeWindow)
+	}, store.Limits{MaxPerDay: maxDay, MaxOpen: maxOpen}, reservedAt, dedupeWindow)
 	if err != nil {
 		return DraftResult{}, err
 	}

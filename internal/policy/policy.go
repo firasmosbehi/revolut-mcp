@@ -119,6 +119,9 @@ func build(ff *fileFormat) (*Policy, error) {
 		if c.ID == "" {
 			return nil, errors.New("policy: counterparty id is empty")
 		}
+		if _, dup := p.AllowedCounterparties[c.ID]; dup {
+			return nil, fmt.Errorf("policy: duplicate counterparty id %q", c.ID)
+		}
 		p.AllowedCounterparties[c.ID] = Counterparty{Label: c.Label, AccountID: c.AccountID}
 	}
 	if len(p.AllowedCounterparties) == 0 {
@@ -127,10 +130,15 @@ func build(ff *fileFormat) (*Policy, error) {
 	if len(p.AllowedSourceAccounts) == 0 {
 		return nil, errors.New("policy: allowed_source_accounts must not be empty")
 	}
+	seen := map[string]bool{}
 	for _, s := range p.AllowedSourceAccounts {
 		if s == "" {
 			return nil, errors.New("policy: source account id is empty")
 		}
+		if seen[s] {
+			return nil, fmt.Errorf("policy: duplicate source account %q", s)
+		}
+		seen[s] = true
 	}
 	if len(ff.MaxPerPayment) == 0 {
 		return nil, errors.New("policy: max_per_payment must not be empty")
