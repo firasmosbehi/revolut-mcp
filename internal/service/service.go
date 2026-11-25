@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/firasmosbehi/revolut-mcp/internal/revolut"
+	"github.com/firasmosbehi/revolut-mcp/internal/store"
 )
 
 // API is the subset of *revolut.Client the service needs (faked in tests).
@@ -35,7 +36,11 @@ const (
 
 var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
 
-type Service struct{ api API }
+type Service struct {
+	api       API
+	store     *store.Store
+	exportDir string
+}
 
 func New(api API) *Service { return &Service{api: api} }
 
