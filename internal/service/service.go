@@ -45,14 +45,15 @@ type TxFilter struct {
 	Limit                                            int
 }
 
-func parseDate(s string) (time.Time, error) {
+// parseDate returns the UTC time and whether the input was date-only.
+func parseDate(s string) (time.Time, bool, error) {
 	if t, err := time.Parse("2006-01-02", s); err == nil {
-		return t.UTC(), nil
+		return t.UTC(), true, nil
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC(), nil
+		return t.UTC(), false, nil
 	}
-	return time.Time{}, fmt.Errorf("invalid date %q: use YYYY-MM-DD or RFC 3339", s)
+	return time.Time{}, false, fmt.Errorf("invalid date %q: use YYYY-MM-DD or RFC 3339", s)
 }
 
 // ParseRange resolves from/to (empty = defaults: to=now, from=to-30d) to UTC.
@@ -61,17 +62,21 @@ func ParseRange(from, to string, now time.Time) (time.Time, time.Time, error) {
 	var err error
 	t = now.UTC()
 	if to != "" {
-		if t, err = parseDate(to); err != nil {
+		var dateOnly bool
+		if t, dateOnly, err = parseDate(to); err != nil {
 			return f, t, err
+		}
+		if dateOnly { // date-only "to" means the end of that day
+			t = t.AddDate(0, 0, 1)
 		}
 	}
 	f = t.AddDate(0, 0, -30)
 	if from != "" {
-		if f, err = parseDate(from); err != nil {
+		if f, _, err = parseDate(from); err != nil {
 			return f, t, err
 		}
 	}
-	if !f.Before(t) {
+	if f.After(t) {
 		return f, t, errors.New("from must be before to")
 	}
 	if t.Sub(f) > maxSpan {
@@ -216,7 +221,9 @@ func (s *Service) Transactions(ctx context.Context, f TxFilter) ([]TxView, error
 		if len(txs) < count || !added {
 			break
 		}
-		to = oldest
+		// The client sends `to` truncated to whole seconds; round up so no
+		// sub-second items are skipped. Dedupe by ID absorbs the overlap.
+		to = oldest.Truncate(time.Second).Add(time.Second)
 	}
 	return out, nil
 }

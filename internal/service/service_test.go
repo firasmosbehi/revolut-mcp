@@ -15,6 +15,7 @@ import (
 
 type fakeAPI struct {
 	txs   []revolut.Transaction // any order
+	fixed bool                  // ignore From/To and always return txs (newest first)
 	cps   []revolut.Counterparty
 	reqs  []revolut.TxQuery
 	calls int
@@ -28,12 +29,16 @@ func (f *fakeAPI) ListAccounts(context.Context) ([]revolut.Account, error) {
 func (f *fakeAPI) ListTransactions(_ context.Context, q revolut.TxQuery) ([]revolut.Transaction, error) {
 	f.reqs = append(f.reqs, q)
 	var out []revolut.Transaction
+	// Like the real client, bounds are sent as RFC 3339 with whole seconds.
+	from, to := q.From.Truncate(time.Second), q.To.Truncate(time.Second)
 	for _, t := range f.txs {
-		if !q.From.IsZero() && t.CreatedAt.Before(q.From) {
-			continue
-		}
-		if !q.To.IsZero() && t.CreatedAt.After(q.To) {
-			continue
+		if !f.fixed {
+			if !from.IsZero() && t.CreatedAt.Before(from) {
+				continue
+			}
+			if !to.IsZero() && t.CreatedAt.After(to) {
+				continue
+			}
 		}
 		out = append(out, t)
 	}
@@ -72,12 +77,16 @@ func mkTx(i int, base time.Time, merchant string, amt string) revolut.Transactio
 func TestParseRange(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	f, to, err := ParseRange("2026-01-01", "2026-02-01", now)
-	if err != nil || !f.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !to.Equal(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)) {
+	if err != nil || !f.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) || !to.Equal(time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("got %v %v %v", f, to, err)
 	}
 	f, _, err = ParseRange("2026-01-01T10:00:00+02:00", "2026-01-02", now)
 	if err != nil || !f.Equal(time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)) || f.Location() != time.UTC {
 		t.Fatalf("got %v %v", f, err)
+	}
+	f, to, err = ParseRange("2026-01-31", "2026-01-31", now)
+	if err != nil || !f.Equal(time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)) || !to.Equal(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("same day: %v %v %v", f, to, err)
 	}
 	if _, _, err = ParseRange("2026-02-01", "2026-01-01", now); err == nil || !strings.Contains(err.Error(), "from must be before to") {
 		t.Fatalf("reversed: %v", err)
@@ -122,7 +131,7 @@ func TestListTransactionsPaginates(t *testing.T) {
 	if len(api.reqs) != 2 {
 		t.Fatalf("requests=%d", len(api.reqs))
 	}
-	if want := base.Add(-999 * time.Minute); !api.reqs[1].To.Equal(want) {
+	if want := base.Add(-999 * time.Minute).Add(time.Second); !api.reqs[1].To.Equal(want) {
 		t.Fatalf("2nd To=%v want %v", api.reqs[1].To, want)
 	}
 }
@@ -149,7 +158,6 @@ func TestPaginationStopsOnSameTimestamps(t *testing.T) {
 		x.CreatedAt = base
 		api.txs = append(api.txs, x)
 	}
-	// Count=1000 returns 5 (<count) so stops; also force no-new-ID guard via Limit.
 	got, err := New(api).Transactions(context.Background(), TxFilter{Limit: 10, State: "completed"})
 	if err != nil || len(got) != 5 || len(api.reqs) != 1 {
 		t.Fatalf("len=%d reqs=%d err=%v", len(got), len(api.reqs), err)
@@ -183,7 +191,7 @@ func TestViewsMaskAndClean(t *testing.T) {
 	fee := decimal.RequireFromString("0.10")
 	tx.Legs[0].Fee = &fee
 	api := &fakeAPI{txs: []revolut.Transaction{tx}, cps: []revolut.Counterparty{{
-		ID: "c1", Name: "Bob\x1b[2J", Accounts: []revolut.CounterpartyAccount{{
+		ID: "c1", Name: "Bob\x1b[2J", State: "ok\x1b[2J", Accounts: []revolut.CounterpartyAccount{{
 			Currency: "EUR", IBAN: "DE89370400440532013000", AccountNo: "12345678901", BIC: "COBADEFF"}},
 	}}}
 	svc := New(api)
@@ -197,7 +205,7 @@ func TestViewsMaskAndClean(t *testing.T) {
 	}
 	cps, _ := svc.Counterparties(context.Background())
 	a := cps[0].Accounts[0]
-	if cps[0].Name != "Bob" || strings.Contains(a.IBAN, "0440") || strings.Contains(a.AccountNo, "5678") || !strings.HasPrefix(a.IBAN, "DE89") {
+	if cps[0].Name != "Bob" || cps[0].State != "ok" || strings.Contains(a.IBAN, "0440") || strings.Contains(a.AccountNo, "5678") || !strings.HasPrefix(a.IBAN, "DE89") {
 		t.Fatalf("%+v", cps[0])
 	}
 }
@@ -229,5 +237,41 @@ func TestTransactionRejectsBadID(t *testing.T) {
 	}
 	if api.calls != 0 {
 		t.Fatal("API called")
+	}
+}
+
+func TestPaginationMillisecondBoundary(t *testing.T) {
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second).Add(456 * time.Millisecond)
+	api := &fakeAPI{}
+	for i := 0; i < 2500; i++ {
+		x := mkTx(i, base, "", "-1")
+		x.CreatedAt = base.Add(-time.Duration(i) * 7 * time.Millisecond)
+		if i%2 == 0 {
+			x.Legs[0].Amount = decimal.NewFromInt(-10)
+		}
+		api.txs = append(api.txs, x)
+	}
+	min := decimal.NewFromInt(5)
+	got, err := New(api).Transactions(context.Background(), TxFilter{Limit: 1000, MinAmount: &min})
+	if err != nil || len(got) != 1000 || len(api.reqs) < 2 {
+		t.Fatalf("len=%d reqs=%d err=%v", len(got), len(api.reqs), err)
+	}
+	for i, g := range got {
+		if want := fmt.Sprintf("tx%05d", i*2); g.ID != want {
+			t.Fatalf("gap/dup at %d: got %s want %s", i, g.ID, want)
+		}
+	}
+}
+
+func TestPaginationTerminatesOnRepeatedPage(t *testing.T) {
+	base := time.Now().UTC().Add(-time.Hour)
+	api := &fakeAPI{fixed: true}
+	for i := 0; i < 1000; i++ {
+		api.txs = append(api.txs, mkTx(i, base, "", "-1"))
+	}
+	min := decimal.NewFromInt(100) // matches nothing, so paging would continue
+	got, err := New(api).Transactions(context.Background(), TxFilter{Limit: 10, MinAmount: &min})
+	if err != nil || len(got) != 0 || len(api.reqs) != 2 {
+		t.Fatalf("len=%d reqs=%d err=%v", len(got), len(api.reqs), err)
 	}
 }

@@ -88,9 +88,9 @@ func txView(t revolut.Transaction) TxView {
 }
 
 func counterpartyView(c revolut.Counterparty) CounterpartyView {
-	v := CounterpartyView{ID: c.ID, Name: redact.CleanText(c.Name), State: c.State, Country: c.Country, Accounts: []CounterpartyAccountView{}}
+	v := CounterpartyView{ID: c.ID, Name: redact.CleanText(c.Name), State: redact.CleanText(c.State), Country: redact.CleanText(c.Country), Accounts: []CounterpartyAccountView{}}
 	for _, a := range c.Accounts {
-		av := CounterpartyAccountView{Currency: a.Currency, Type: a.Type, BIC: a.BIC, SortCode: a.SortCode}
+		av := CounterpartyAccountView{Currency: a.Currency, Type: a.Type, BIC: redact.CleanText(a.BIC), SortCode: redact.CleanText(a.SortCode)}
 		if a.AccountNo != "" {
 			av.AccountNo = redact.MaskIBAN(a.AccountNo)
 		}
