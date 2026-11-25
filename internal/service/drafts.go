@@ -50,6 +50,16 @@ func (s *Service) DraftsEnabled() bool {
 	return s.drafts != nil && s.policy != nil && s.store != nil
 }
 
+// detached is a context that survives caller cancellation, bounded by its own
+// timeout (shortened in tests only for the create call).
+func (s *Service) detached(ctx context.Context, create bool) (context.Context, context.CancelFunc) {
+	d := draftTimeout
+	if create && s.createTO > 0 {
+		d = s.createTO
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), d)
+}
+
 func (s *Service) clock() time.Time {
 	if s.now != nil {
 		return s.now()
@@ -151,13 +161,16 @@ func (s *Service) DraftPayment(ctx context.Context, in DraftPaymentInput, now ti
 
 	// Detached from the caller: a cancelled request must not leave the ledger
 	// at "reserved" or abandon a create that may already have happened.
-	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), draftTimeout)
-	defer cancel()
-	id, err := s.drafts.CreatePaymentDraft(dctx, revolut.PaymentDraftRequest{
+	cctx, ccancel := s.detached(ctx, true)
+	defer ccancel()
+	id, err := s.drafts.CreatePaymentDraft(cctx, revolut.PaymentDraftRequest{
 		Title: titlePrefix + row.ID, ScheduleFor: in.ScheduleFor,
 		Payment: revolut.DraftPayment{AccountID: row.AccountID, CounterpartyID: row.CounterpartyID, ReceiverAccountID: row.ReceiverAccountID,
 			Currency: row.Currency, Reference: row.Reference, Amount: row.Amount},
 	})
+	// Ledger updates get their own timer: the create may have used up its own.
+	dctx, cancel := s.detached(ctx, false)
+	defer cancel()
 	if err != nil {
 		if revolut.DraftOutcomeOf(err) {
 			if merr := s.store.MarkStatus(dctx, row.ID, store.DraftFailed); merr != nil {
@@ -200,6 +213,11 @@ func (s *Service) resolveUnresolved(ctx context.Context, now time.Time) ([]revol
 				return nil, err
 			}
 		} else if now.Sub(r.CreatedAt) > resolveGrace {
+			if r.Status == store.DraftReserved { // crashed before the create result was recorded
+				if err := s.store.MarkStatus(ctx, r.ID, store.DraftUnknown); err != nil {
+					return nil, err
+				}
+			}
 			if err := s.store.MarkStatus(ctx, r.ID, store.DraftGone); err != nil {
 				return nil, err
 			}
@@ -273,9 +291,12 @@ func (s *Service) DeletePaymentDraft(ctx context.Context, revolutID string) erro
 	if !ok || row.Status != store.DraftCreated {
 		return errors.New("not a draft created by this server")
 	}
-	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), draftTimeout)
+	cctx, ccancel := s.detached(ctx, true)
+	defer ccancel()
+	err = s.drafts.DeletePaymentDraft(cctx, revolutID)
+	dctx, cancel := s.detached(ctx, false)
 	defer cancel()
-	if err := s.drafts.DeletePaymentDraft(dctx, revolutID); err != nil {
+	if err != nil {
 		if revolut.IsNotFound(err) {
 			if merr := s.store.MarkStatus(dctx, row.ID, store.DraftGone); merr != nil {
 				return merr

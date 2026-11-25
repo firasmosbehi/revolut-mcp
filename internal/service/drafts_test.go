@@ -27,10 +27,15 @@ type fakeDrafts struct {
 	deleteErr          error
 	createID           string
 	onCreate           func()
+	block              bool // create/delete wait for ctx expiry
 	lists, gets        int
 }
 
-func (f *fakeDrafts) CreatePaymentDraft(_ context.Context, r revolut.PaymentDraftRequest) (string, error) {
+func (f *fakeDrafts) CreatePaymentDraft(ctx context.Context, r revolut.PaymentDraftRequest) (string, error) {
+	if f.block {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	f.mu.Lock()
 	f.creates = append(f.creates, r)
 	f.mu.Unlock()
@@ -412,5 +417,37 @@ func TestDraftsNotConfigured(t *testing.T) {
 		if e == nil || e.Error() != "payment drafts not configured" {
 			t.Fatalf("%v", e)
 		}
+	}
+}
+
+func TestCreateTimeoutLeavesUnknownNotReserved(t *testing.T) {
+	s, f, st := draftSvc(t)
+	f.block, s.createTO = true, 20*time.Millisecond
+	_, err := s.DraftPayment(context.Background(), in("100"), now0)
+	if err == nil || strings.Contains(err.Error(), "ledger update failed") {
+		t.Fatalf("err %v", err)
+	}
+	ds, _ := st.ListDrafts(context.Background())
+	if len(ds) != 1 || ds[0].Status != store.DraftUnknown {
+		t.Fatalf("rows %+v", ds)
+	}
+}
+
+func TestStaleReservedBecomesGone(t *testing.T) {
+	s, _, st := draftSvc(t)
+	row, _, err := st.ReserveDraft(context.Background(), store.LedgerDraft{AccountID: "a1", CounterpartyID: "cp1", Currency: "EUR", Reference: "old", Amount: decimal.NewFromInt(100)},
+		store.Limits{MaxPerDay: decimal.NewFromInt(1000), MaxOpen: 5}, now0, dedupeWindow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return now0.Add(3 * time.Minute) }
+	if _, err := s.ListPaymentDrafts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, _ := st.GetDraft(context.Background(), row.ID); d.Status != store.DraftGone {
+		t.Fatalf("status %s", d.Status)
+	}
+	if _, err := s.DraftPayment(context.Background(), in("50"), now0.Add(4*time.Minute)); err != nil {
+		t.Fatalf("draft must still work: %v", err)
 	}
 }

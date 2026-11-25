@@ -44,6 +44,7 @@ type Service struct {
 	drafts    DraftsAPI
 	policy    *policy.Policy
 	now       func() time.Time // test clock; nil means time.Now
+	createTO  time.Duration    // test override of draftTimeout; 0 means default
 }
 
 func New(api API) *Service { return &Service{api: api} }
