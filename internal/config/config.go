@@ -1,0 +1,59 @@
+// Package config loads settings from the environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+)
+
+const redacted = "[REDACTED]"
+
+// Secret is a string that never prints, logs or marshals its value.
+// Use Reveal at the single point where the raw value is needed.
+type Secret string
+
+func (Secret) String() string               { return redacted }
+func (Secret) GoString() string             { return redacted }
+func (Secret) LogValue() slog.Value         { return slog.StringValue(redacted) }
+func (Secret) MarshalText() ([]byte, error) { return []byte(redacted), nil }
+func (s Secret) Reveal() string             { return string(s) }
+
+type Config struct {
+	Env       string
+	BaseURL   string
+	APIKey    Secret
+	AuditPath string
+}
+
+var baseURLs = map[string]string{
+	"sandbox":    "https://sandbox-b2b.revolut.com/api/1.0",
+	"production": "https://b2b.revolut.com/api/1.0",
+}
+
+// Load reads config via getenv. Sandbox unless REVOLUT_ENV=production.
+func Load(getenv func(string) string) (Config, error) {
+	env := getenv("REVOLUT_ENV")
+	if env == "" {
+		env = "sandbox"
+	}
+	base, ok := baseURLs[env]
+	if !ok {
+		return Config{}, fmt.Errorf("REVOLUT_ENV must be \"sandbox\" or \"production\", got %q", env)
+	}
+	key := getenv("REVOLUT_API_KEY")
+	if key == "" {
+		return Config{}, errors.New("REVOLUT_API_KEY is required")
+	}
+	audit := getenv("REVOLUT_MCP_AUDIT")
+	if audit == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return Config{}, fmt.Errorf("resolve audit path: %w", err)
+		}
+		audit = filepath.Join(dir, "revolut-mcp", "audit.jsonl")
+	}
+	return Config{Env: env, BaseURL: base, APIKey: Secret(key), AuditPath: audit}, nil
+}
