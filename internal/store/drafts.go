@@ -162,31 +162,44 @@ func (s *Store) ReserveDraft(ctx context.Context, d LedgerDraft, lim Limits, now
 	return d, false, nil
 }
 
+// update applies q, whose WHERE must hold the transition guard; zero rows
+// means a missing id or a refused transition.
 func (s *Store) update(ctx context.Context, q string, args ...any) error {
 	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("update draft: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return errors.New("update draft: ledger id not found")
+		return errors.New("update draft: ledger id not found or transition not allowed")
 	}
 	return nil
 }
 
+// MarkCreated is allowed from reserved, unknown or failed: title resolution
+// may recover a draft that Revolut did create.
 func (s *Store) MarkCreated(ctx context.Context, id, revolutID string) error {
 	if revolutID == "" {
 		return errors.New("mark created: empty revolut id")
 	}
-	return s.update(ctx, `UPDATE drafts SET status='created', revolut_id=? WHERE id=?`, revolutID, id)
+	return s.update(ctx, `UPDATE drafts SET status='created', revolut_id=? WHERE id=? AND status IN ('reserved','unknown','failed')`, revolutID, id)
+}
+
+// allowedFrom guards MarkStatus so a stale write can never free cap budget
+// for a draft that may still exist at Revolut.
+var allowedFrom = map[DraftStatus]string{
+	DraftReserved: `'reserved'`,
+	DraftFailed:   `'reserved','unknown'`,
+	DraftUnknown:  `'reserved','created','unknown'`,
+	DraftDeleted:  `'reserved','unknown','created'`,
+	DraftGone:     `'unknown','created'`,
 }
 
 func (s *Store) MarkStatus(ctx context.Context, id string, st DraftStatus) error {
-	switch st {
-	case DraftReserved, DraftFailed, DraftUnknown, DraftDeleted, DraftGone:
-	default: // created needs MarkCreated so a created row always has a Revolut id
+	from, ok := allowedFrom[st]
+	if !ok { // created needs MarkCreated so a created row always has a Revolut id
 		return fmt.Errorf("mark status: unsupported status %q", st)
 	}
-	return s.update(ctx, `UPDATE drafts SET status=? WHERE id=?`, string(st), id)
+	return s.update(ctx, `UPDATE drafts SET status=? WHERE id=? AND status IN (`+from+`)`, string(st), id)
 }
 
 func (s *Store) one(ctx context.Context, col, v string) (LedgerDraft, bool, error) {

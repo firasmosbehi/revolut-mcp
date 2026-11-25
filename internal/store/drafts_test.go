@@ -186,6 +186,9 @@ func TestGoneCountsForDayNotOpen(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	a, _, _ := s.ReserveDraft(ctx, dr("h1", "900"), lim("1000", 1), t0, time.Minute)
+	if err := s.MarkCreated(ctx, a.ID, "rev-1"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.MarkStatus(ctx, a.ID, DraftGone); err != nil {
 		t.Fatal(err)
 	}
@@ -284,4 +287,94 @@ func TestOpenPathWithSpecialChars(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
+}
+
+func TestAmbiguousStatusesStillConsumeBudget(t *testing.T) {
+	for _, st := range []string{"unknown", "created"} {
+		t.Run(st, func(t *testing.T) {
+			s := open(t)
+			ctx := context.Background()
+			a, _, err := s.ReserveDraft(ctx, dr("h1", "900"), lim("1000", 1), t0, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st == "unknown" {
+				err = s.MarkStatus(ctx, a.ID, DraftUnknown)
+			} else {
+				err = s.MarkCreated(ctx, a.ID, "rev-1")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := s.ReserveDraft(ctx, dr("h2", "101"), lim("1000", 5), t0, time.Minute); err == nil {
+				t.Fatal("daily cap must count it")
+			}
+			if _, _, err := s.ReserveDraft(ctx, dr("h3", "1"), lim("1000", 1), t0, time.Minute); err == nil {
+				t.Fatal("open limit must count it")
+			}
+			got, deduped, err := s.ReserveDraft(ctx, dr("h1", "900"), lim("1000", 5), t0, time.Minute)
+			if err != nil || !deduped || got.ID != a.ID {
+				t.Fatalf("dedupe must hit: %+v %v %v", got, deduped, err)
+			}
+		})
+	}
+}
+
+func TestInFlightReservationSurvivesReopen(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "db.sqlite")
+	s, err := Open(p, "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, _, err := s.ReserveDraft(ctx, dr("h1", "900"), lim("1000", 1), t0, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(p, "sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, _, err := s.ReserveDraft(ctx, dr("h2", "101"), lim("1000", 5), t0, time.Minute); err == nil {
+		t.Fatal("daily cap must still count it")
+	}
+	if _, _, err := s.ReserveDraft(ctx, dr("h3", "1"), lim("1000", 1), t0, time.Minute); err == nil {
+		t.Fatal("open limit must still count it")
+	}
+	if _, deduped, err := s.ReserveDraft(ctx, dr("h1", "900"), lim("1000", 5), t0, time.Minute); err != nil || !deduped {
+		t.Fatalf("dedupe must hit the unknown row: %v %v", deduped, err)
+	}
+}
+
+func TestStatusTransitionsGuarded(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	a, _, _ := s.ReserveDraft(ctx, dr("h1", "5"), lim("100", 5), t0, time.Minute)
+	if err := s.MarkCreated(ctx, a.ID, "rev-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkStatus(ctx, a.ID, DraftFailed); err == nil {
+		t.Fatal("failed must be refused on a created row")
+	}
+	if err := s.MarkStatus(ctx, a.ID, DraftGone); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkStatus(ctx, a.ID, DraftDeleted); err == nil {
+		t.Fatal("deleted must be refused on a gone row")
+	}
+	if err := s.MarkCreated(ctx, a.ID, "rev-2"); err == nil {
+		t.Fatal("created must be refused on a gone row")
+	}
+	got, _, _ := s.GetDraft(ctx, a.ID)
+	if got.Status != DraftGone || got.RevolutID != "rev-1" {
+		t.Fatalf("%+v", got)
+	}
+	b, _, _ := s.ReserveDraft(ctx, dr("h2", "5"), lim("100", 5), t0, time.Minute)
+	if err := s.MarkStatus(ctx, b.ID, DraftFailed); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkCreated(ctx, b.ID, "rev-3"); err != nil {
+		t.Fatalf("title resolution may recover a failed row: %v", err)
+	}
 }
