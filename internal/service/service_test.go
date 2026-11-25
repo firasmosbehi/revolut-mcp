@@ -275,3 +275,32 @@ func TestPaginationTerminatesOnRepeatedPage(t *testing.T) {
 		t.Fatalf("len=%d reqs=%d err=%v", len(got), len(api.reqs), err)
 	}
 }
+
+func TestQueriedAccountLeg(t *testing.T) {
+	tx := revolut.Transaction{ID: "t1", CreatedAt: time.Now().UTC().Add(-time.Hour), Legs: []revolut.Leg{
+		{AccountID: "acc1", Currency: "GBP", Amount: decimal.NewFromInt(-100)},
+		{AccountID: "acc2", Currency: "EUR", Amount: decimal.NewFromInt(115)},
+	}}
+	svc := New(&fakeAPI{txs: []revolut.Transaction{tx}})
+	ctx := context.Background()
+	got, err := svc.Transactions(ctx, TxFilter{Account: "acc2"})
+	if err != nil || len(got) != 1 || got[0].Amount != "115" || got[0].Currency != "EUR" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	min := decimal.NewFromInt(110)
+	if got, _ = svc.Transactions(ctx, TxFilter{Account: "acc2", MinAmount: &min}); len(got) != 1 {
+		t.Errorf("acc2 should match: %+v", got)
+	}
+	if got, _ = svc.Transactions(ctx, TxFilter{Account: "acc1", MinAmount: &min}); len(got) != 0 {
+		t.Errorf("acc1 should not match: %+v", got)
+	}
+}
+
+func TestTransactionsBadDatesNoHTTP(t *testing.T) {
+	for _, f := range []TxFilter{{From: "garbage"}, {From: "2026-02-01", To: "2026-01-01"}} {
+		api := &fakeAPI{}
+		if _, err := New(api).Transactions(context.Background(), f); err == nil || len(api.reqs) != 0 {
+			t.Errorf("%+v: err=%v reqs=%d", f, err, len(api.reqs))
+		}
+	}
+}

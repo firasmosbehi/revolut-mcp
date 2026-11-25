@@ -65,7 +65,22 @@ func accountView(a revolut.Account) AccountView {
 	return AccountView{ID: a.ID, Name: redact.CleanText(a.Name), Currency: a.Currency, Balance: a.Balance.String(), State: a.State}
 }
 
-func txView(t revolut.Transaction) TxView {
+// pickLeg returns the leg of the queried account, else the first leg, else nil.
+func pickLeg(t revolut.Transaction, account string) *revolut.Leg {
+	if account != "" {
+		for i := range t.Legs {
+			if t.Legs[i].AccountID == account {
+				return &t.Legs[i]
+			}
+		}
+	}
+	if len(t.Legs) == 0 {
+		return nil
+	}
+	return &t.Legs[0]
+}
+
+func txView(t revolut.Transaction, account string) TxView {
 	v := TxView{
 		ID: t.ID, Type: t.Type, State: t.State, CreatedAt: ts(t.CreatedAt),
 		Reference: redact.CleanText(t.Reference),
@@ -76,8 +91,7 @@ func txView(t revolut.Transaction) TxView {
 	if t.Card != nil {
 		v.Card = redact.MaskCard(t.Card.CardNumber)
 	}
-	if len(t.Legs) > 0 {
-		l := t.Legs[0]
+	if l := pickLeg(t, account); l != nil {
 		v.Amount, v.Currency = l.Amount.String(), l.Currency
 		if l.Fee != nil {
 			v.Fee = l.Fee.String()

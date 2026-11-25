@@ -117,7 +117,7 @@ func (s *Service) Transaction(ctx context.Context, id string) (TxView, error) {
 	if err != nil {
 		return TxView{}, err
 	}
-	return txView(t), nil
+	return txView(t, ""), nil
 }
 
 func (s *Service) Rate(ctx context.Context, from, to, amount string) (RateView, error) {
@@ -164,10 +164,11 @@ func (f TxFilter) match(v TxView, t revolut.Transaction) bool {
 		return false
 	}
 	if f.MinAmount != nil || f.MaxAmount != nil {
-		if len(t.Legs) == 0 {
+		l := pickLeg(t, f.Account)
+		if l == nil {
 			return false
 		}
-		a := t.Legs[0].Amount.Abs()
+		a := l.Amount.Abs()
 		if f.MinAmount != nil && a.LessThan(*f.MinAmount) {
 			return false
 		}
@@ -213,7 +214,7 @@ func (s *Service) Transactions(ctx context.Context, f TxFilter) ([]TxView, error
 			}
 			seen[t.ID] = true
 			added = true
-			v := txView(t)
+			v := txView(t, f.Account)
 			if f.match(v, t) && len(out) < limit {
 				out = append(out, v)
 			}
