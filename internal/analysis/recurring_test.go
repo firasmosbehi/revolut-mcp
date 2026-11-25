@@ -137,10 +137,9 @@ func TestRecurringOrderAmountDescThenKey(t *testing.T) {
 }
 
 func TestRecurringBucketsByUTCDay(t *testing.T) {
-	d := time.Date(2026, 1, 5, 23, 30, 0, 0, time.UTC)
 	var txs []store.Tx
-	for _, ts := range []time.Time{d, d.Add(25*time.Hour).AddDate(0, 0, 6), d.Add(25*time.Hour).AddDate(0, 0, 13)} {
-		txs = append(txs, tx("-3", "GBP", "x", ts.Format(time.RFC3339)))
+	for _, ts := range []string{"2026-01-05T23:30:00Z", "2026-01-12T00:30:00Z", "2026-01-19T00:30:00Z"} {
+		txs = append(txs, tx("-3", "GBP", "x", ts))
 	}
 	// Jan 5 23:30 -> Jan 12 00:30 -> Jan 19 00:30: calendar gaps 7,7 (elapsed 6d1h would truncate to 6).
 	r := FindRecurring(txs, 0)
