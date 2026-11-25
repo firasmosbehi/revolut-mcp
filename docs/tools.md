@@ -39,7 +39,7 @@ Side effects of every `tools/call` and `resources/read`: exactly one line append
 
 ### spending_summary
 - Inputs: `group_by` (`month` or `merchant`, required), `from`, `to`, `account` (as in `list_transactions`), `top` (keep top N groups).
-- Output: `{"groups": [{key, currency, total, count}]}`. Spend = completed, negative, non-transfer transactions. Currencies are never combined. Reads the local database only; run `sync_transactions` first.
+- Output: `{"groups": [{key, currency, total, count}]}`. Spend = completed, negative, non-transfer transactions. Currencies are never combined. Reads the local database only (no Revolut key permission needed); run `sync_transactions` first.
 
 ### find_recurring
 - Inputs (optional): `account`, `lookback_days` (default 365, max 366), `min_occurrences`.
@@ -47,12 +47,12 @@ Side effects of every `tools/call` and `resources/read`: exactly one line append
 
 ### detect_anomalies
 - Inputs (optional): `from`, `to`, `account`. Baseline is the 365 days before the range end.
-- Output: `{"anomalies": [{transaction_id, account_id, rule, reason, amount, currency, created_at}]}`. Local database only.
+- Output: `{"anomalies": [{transaction_id, account_id, rule, reason, amount, currency, created_at}]}`. Local database only (no Revolut key permission needed).
 
 ### export_csv
 - Inputs (optional): `from`, `to`, `account`, `state`.
 - Output: `{"path": "...", "rows": N}`.
-- Side effects: writes one CSV file (mode 0600) into `REVOLUT_MCP_EXPORT_DIR`. Text cells starting with `=`, `+`, `-`, `@` are neutralised against spreadsheet formula injection; amounts stay numeric.
+- Side effects: writes one CSV file (mode 0600) into `REVOLUT_MCP_EXPORT_DIR`. Text cells starting with `=`, `+`, `-`, `@` are neutralised against spreadsheet formula injection; amounts stay numeric. Reads the local database only (no Revolut key permission needed).
 
 ## Resources
 

@@ -75,7 +75,10 @@ func tool[In, Out any](s *mcp.Server, name, desc string, call func(context.Conte
 func localTool[In, Out any](s *mcp.Server, name, desc string, call func(context.Context, In) (Out, error)) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: name, Description: desc + localWrite + common,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false},
+		// Not read-only, but additive: nothing is deleted and Revolut is never
+		// changed, so clients should not treat these as destructive (MCP's
+		// default for a nil DestructiveHint is true).
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		out, err := call(ctx, in)
 		return nil, out, err

@@ -112,6 +112,9 @@ func TestToolListIncludesLocalTools(t *testing.T) {
 		if ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint; ro == local {
 			t.Errorf("%s: ReadOnlyHint=%v", tl.Name, ro)
 		}
+		if local && (tl.Annotations == nil || tl.Annotations.DestructiveHint == nil || *tl.Annotations.DestructiveHint) {
+			t.Errorf("%s: DestructiveHint must be explicitly false", tl.Name)
+		}
 		if local && !strings.Contains(tl.Description, "Writes only local files; never changes anything in Revolut.") {
 			t.Errorf("%s description: %s", tl.Name, tl.Description)
 		}
