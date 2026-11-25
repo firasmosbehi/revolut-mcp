@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,11 @@ func Open(path, env string) (*Store, error) {
 	if err := os.Chmod(path, 0o600); err != nil { // OpenFile mode only applies on creation
 		return nil, fmt.Errorf("chmod db file: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	// _txlock=immediate takes the write lock at BEGIN so read-then-write
+	// transactions (draft reservation) serialise across handles and processes;
+	// busy_timeout makes waiters queue instead of failing with SQLITE_BUSY.
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)"}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
@@ -90,25 +95,13 @@ func (s *Store) init(env string) error {
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if v == 0 {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, migration1); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('env',?)`, env); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-		return tx.Commit()
-	}
-	if v != 1 {
+	if v > 2 {
 		return fmt.Errorf("unsupported database schema version %d", v)
+	}
+	if v == 0 {
+		if err := s.migrate(ctx, 1, migration1+"; INSERT INTO meta(key,value) VALUES('env','"+strings.ReplaceAll(env, "'", "''")+"')"); err != nil {
+			return err
+		}
 	}
 	var have string
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='env'`).Scan(&have); err != nil {
@@ -117,7 +110,32 @@ func (s *Store) init(env string) error {
 	if have != env {
 		return fmt.Errorf("database was created for env %q, refusing to open it for env %q", have, env)
 	}
+	if v < 2 {
+		if err := s.migrate(ctx, 2, migration2); err != nil {
+			return err
+		}
+	}
+	// A row still reserved belongs to a process that died mid-call: the draft
+	// may or may not exist at Revolut. It keeps counting until resolved.
+	if _, err := s.db.ExecContext(ctx, `UPDATE drafts SET status='unknown' WHERE status='reserved'`); err != nil {
+		return fmt.Errorf("recover reserved drafts: %w", err)
+	}
 	return nil
+}
+
+func (s *Store) migrate(ctx context.Context, version int, ddl string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
