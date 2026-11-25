@@ -28,6 +28,12 @@ type Config struct {
 	AuditPath string
 	DBPath    string
 	ExportDir string
+
+	// Payment drafts (see docs/superpowers/specs). Write key is used only by the DraftWriter.
+	EnableDrafts    bool
+	WriteKey        Secret
+	PolicyPath      string
+	AllowProdWrites bool
 }
 
 var baseURLs = map[string]string{
@@ -71,5 +77,41 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Env: env, BaseURL: base, APIKey: Secret(key), AuditPath: audit, DBPath: db, ExportDir: exp}, nil
+	pol, err := pathOr("REVOLUT_MCP_POLICY", "policy.json")
+	if err != nil {
+		return Config{}, err
+	}
+	enable, err := flag(getenv, "REVOLUT_ENABLE_PAYMENT_DRAFTS")
+	if err != nil {
+		return Config{}, err
+	}
+	prodW, err := flag(getenv, "REVOLUT_ALLOW_PRODUCTION_WRITES")
+	if err != nil {
+		return Config{}, err
+	}
+	wkey := getenv("REVOLUT_WRITE_API_KEY")
+	if enable {
+		if wkey == "" {
+			return Config{}, errors.New("REVOLUT_WRITE_API_KEY is required when payment drafts are enabled")
+		}
+		if wkey == key {
+			return Config{}, errors.New("REVOLUT_WRITE_API_KEY must differ from REVOLUT_API_KEY")
+		}
+		if env == "production" && !prodW {
+			return Config{}, errors.New("payment drafts in production require REVOLUT_ALLOW_PRODUCTION_WRITES=1")
+		}
+	}
+	return Config{Env: env, BaseURL: base, APIKey: Secret(key), AuditPath: audit, DBPath: db, ExportDir: exp,
+		EnableDrafts: enable, WriteKey: Secret(wkey), PolicyPath: pol, AllowProdWrites: prodW}, nil
+}
+
+// flag parses a gate variable: "" or "0" is false, "1" is true, anything else is an error.
+func flag(getenv func(string) string, name string) (bool, error) {
+	switch getenv(name) {
+	case "", "0":
+		return false, nil
+	case "1":
+		return true, nil
+	}
+	return false, fmt.Errorf("%s must be empty, \"0\" or \"1\"", name)
 }
