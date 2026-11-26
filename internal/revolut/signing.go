@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,6 +23,12 @@ type Signer struct{ sign func([]byte) []byte }
 func LoadSigner(path string) (*Signer, error) {
 	raw, err := securefile.Read(path)
 	if err != nil {
+		// Drop the path from OS errors: someone may have pasted the key itself
+		// into the *_PATH variable, and stderr is usually logged.
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
 		return nil, fmt.Errorf("signing key: %w", err)
 	}
 	block, _ := pem.Decode(raw)

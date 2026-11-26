@@ -122,7 +122,7 @@ func (s *Store) ReserveDraft(ctx context.Context, d LedgerDraft, lim Limits, now
 	if d.RequestHash == "" {
 		d.RequestHash = DraftHash(d)
 	}
-	dup, err := queryDrafts(ctx, tx, `WHERE request_hash=? AND status IN ('reserved','created','unknown') AND created_at > ?
+	dup, err := queryDrafts(ctx, tx, `WHERE request_hash=? AND status IN ('reserved','created','unknown','gone') AND created_at > ?
 		ORDER BY created_at DESC LIMIT 1`, d.RequestHash, fmtTS(now.Add(-dedupe)))
 	if err != nil {
 		return LedgerDraft{}, false, err
@@ -242,6 +242,15 @@ func (s *Store) GetDraftByRevolutID(ctx context.Context, revolutID string) (Ledg
 
 func (s *Store) Unresolved(ctx context.Context) ([]LedgerDraft, error) {
 	return queryDrafts(ctx, s.db, `WHERE status IN ('reserved','unknown') ORDER BY created_at`)
+}
+
+// ExpireUnresolved marks a row gone only if it is still unresolved. A row that
+// another process has linked in the meantime is left alone, without error.
+func (s *Store) ExpireUnresolved(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE drafts SET status='gone' WHERE id=? AND status IN ('reserved','unknown')`, id); err != nil {
+		return fmt.Errorf("expire draft: %w", err)
+	}
+	return nil
 }
 
 // Relinkable lists rows without a live Revolut link whose draft could still

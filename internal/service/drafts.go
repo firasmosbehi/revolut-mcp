@@ -163,7 +163,7 @@ func (s *Service) DraftPayment(ctx context.Context, in DraftPaymentInput, now ti
 	if dedup {
 		st := "created"
 		switch {
-		case row.Status == store.DraftUnknown:
+		case row.Status == store.DraftUnknown || row.Status == store.DraftGone:
 			st = "unknown"
 		case row.Status == store.DraftReserved:
 			st = "in_progress"
@@ -225,12 +225,7 @@ func (s *Service) resolveUnresolved(ctx context.Context, now time.Time) ([]revol
 				return nil, err
 			}
 		} else if now.Sub(r.CreatedAt) > resolveGrace {
-			if r.Status == store.DraftReserved { // crashed before the create result was recorded
-				if err := s.store.MarkStatus(ctx, r.ID, store.DraftUnknown); err != nil {
-					return nil, err
-				}
-			}
-			if err := s.store.MarkStatus(ctx, r.ID, store.DraftGone); err != nil {
+			if err := s.store.ExpireUnresolved(ctx, r.ID); err != nil {
 				return nil, err
 			}
 		}
@@ -270,20 +265,30 @@ func (s *Service) resolveUnresolved(ctx context.Context, now time.Time) ([]revol
 	return list, nil
 }
 
-// orphans counts listed drafts that carry this server's exact title but have
-// no ledger row. Their amounts are not guessed; they only use open slots.
+// orphans counts listed drafts that carry this server's exact title but are not
+// the draft any ledger row stands for: the row is missing (lost database), it
+// belongs to another Revolut id, or an earlier listed draft already took it.
+// Their amounts are not guessed; they only use open slots.
 func (s *Service) orphans(ctx context.Context, listed []revolut.PaymentDraftInfo) (int, error) {
 	n := 0
+	claimed := map[string]bool{}
 	for _, d := range listed {
 		m := ownTitleRe.FindStringSubmatch(d.Title)
 		if m == nil {
 			continue
 		}
-		_, found, err := s.store.GetDraft(ctx, m[1])
+		row, found, err := s.store.GetDraft(ctx, m[1])
 		if err != nil {
 			return 0, err
 		}
-		if !found {
+		switch {
+		case !found:
+			n++
+		case row.RevolutID == d.ID: // the tracked draft itself
+		case row.RevolutID == "" && !claimed[row.ID] &&
+			(row.Status == store.DraftReserved || row.Status == store.DraftUnknown):
+			claimed[row.ID] = true // already counted as open by its row
+		default:
 			n++
 		}
 	}

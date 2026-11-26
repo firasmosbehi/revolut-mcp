@@ -207,3 +207,43 @@ func TestLoadSignerRejectsBadFiles(t *testing.T) {
 }
 
 const pinnedSignature = "WtHpixyYbEzgqFw0/XTvMkFbiOeaIf80igSl4UqZAOnJls/FrYITOumvVo8O1DHO0/GlRFdAWTLnQN0HPb1RCA=="
+
+func TestSigningKeyErrorsDoNotEchoThePathValue(t *testing.T) {
+	// Someone pastes the key itself into the *_PATH variable.
+	_, err := LoadSigner("-----BEGIN PRIVATE KEY-----\nFAKESECRET\n-----END PRIVATE KEY-----")
+	if err == nil || strings.Contains(err.Error(), "FAKESECRET") {
+		t.Fatal(err)
+	}
+}
+
+func TestClientNeverPrintsAPIKey(t *testing.T) {
+	c := New("http://x", "sk-very-secret", nil)
+	w := NewDraftWriter("http://x", "sk-very-secret", nil)
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "c", c, "w", w)
+	out := fmt.Sprintf("%v %+v %#v %v %+v %#v %+v %+v", c, c, c, *c, *c, *c, w, *w) + buf.String()
+	if strings.Contains(out, "very-secret") {
+		t.Fatal(out)
+	}
+}
+
+func TestEachAttemptGetsAFreshTimestamp(t *testing.T) {
+	s, _ := testSigner(t)
+	var stamps []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stamps = append(stamps, r.Header.Get("Revolut-Api-Timestamp"))
+		if len(stamps) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+	if _, err := New(srv.URL, "k", nil).WithSigner(s).ListAccounts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(stamps) != 2 || stamps[0] == stamps[1] {
+		t.Fatal(stamps)
+	}
+}

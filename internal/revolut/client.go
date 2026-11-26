@@ -42,6 +42,10 @@ func New(baseURL string, key config.Secret, hc *http.Client) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), key: key, hc: &cp}
 }
 
+// Format keeps every fmt verb from printing the client's fields: fmt does not
+// call Secret's methods on unexported fields, so %+v would show the API key.
+func (c Client) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "revolut.Client") }
+
 type APIError struct {
 	Status           int
 	ErrorID, Message string

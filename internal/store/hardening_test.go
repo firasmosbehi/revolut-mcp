@@ -97,3 +97,53 @@ func TestGoneAndFailedCanBeRelinked(t *testing.T) {
 		t.Fatal(rs)
 	}
 }
+
+// A resolver holding a stale view must not turn a row someone else just linked
+// into gone.
+func TestExpireUnresolvedLeavesLinkedRow(t *testing.T) {
+	s := memStore(t)
+	ctx := context.Background()
+	d, _, err := s.ReserveDraft(ctx, dr("a", "1"), lim("10", 5), t0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkCreated(ctx, d.ID, "rev-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ExpireUnresolved(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := s.GetDraft(ctx, d.ID); got.Status != DraftCreated {
+		t.Fatal(got.Status)
+	}
+}
+
+func TestFailedRowIsRelinkable(t *testing.T) {
+	s := memStore(t)
+	ctx := context.Background()
+	d, _, _ := s.ReserveDraft(ctx, dr("a", "1"), lim("10", 5), t0, time.Minute)
+	if err := s.MarkStatus(ctx, d.ID, DraftFailed); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := s.Relinkable(ctx); len(rs) != 1 {
+		t.Fatal(rs)
+	}
+}
+
+func TestCounterpartyCapCountsGone(t *testing.T) {
+	s := memStore(t)
+	ctx := context.Background()
+	l := lim("1000", 50)
+	c := decimal.NewFromInt(100)
+	l.CounterpartyMaxPerDay = &c
+	d, _, err := s.ReserveDraft(ctx, dr("a", "100"), l, t0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ExpireUnresolved(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ReserveDraft(ctx, dr("b", "1"), l, t0, time.Minute); err == nil {
+		t.Fatal("gone spend must still count")
+	}
+}

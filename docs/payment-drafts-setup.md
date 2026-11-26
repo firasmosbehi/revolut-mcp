@@ -70,7 +70,7 @@ Unknown fields are rejected. Fields:
 - `max_schedule_days`: default 0, meaning scheduling is not allowed. Up to 30. A scheduled date must be tomorrow or later and within this many days.
 - `reference_max_len`: default 35, range 1 to 140. The reference is the only free text the payee sees, and is limited to ASCII letters, digits, space and `. , / # : _ -`.
 
-**If the local database is lost** (deleted, or a different `REVOLUT_MCP_DB`), the 24-hour caps start again from zero, because Revolut's draft list carries no amounts the ledger can trust. Unsent drafts titled `revolut-mcp <id>` that the database does not know still use up `max_open_drafts` slots. Send or delete them in the app to free the slots. Drafts already sent are not visible this way.
+**If the local database is lost** (deleted, or a different `REVOLUT_MCP_DB`), the 24-hour caps start again from zero, because Revolut's draft list carries no amounts the ledger can trust. Unsent drafts titled `revolut-mcp <id>` that the database does not know (or a second draft with the same title) still use up `max_open_drafts` slots. Send or delete them in the app to free the slots. Drafts already sent are not visible this way.
 
 The audit log records the draft id and ledger id of each successful `draft_payment`.
 
@@ -84,7 +84,7 @@ Each created draft appears in the Revolut Business app under payment drafts. Ope
 
 ## What `unknown` means
 
-If the connection fails or the process stops during a create call, the outcome is unknown: the draft may or may not exist. The ledger keeps counting it against your limits. The create call is never retried (except on HTTP 429), so check the Revolut app before asking again. The server later matches its draft titles against `GET /payment-drafts` and resolves such rows to created, or to gone (not found, still counted in the daily cap but not in the open count). A draft that shows up later is linked again and counts as open. An identical request within 10 minutes returns the existing draft instead of creating a second one.
+If the connection fails or the process stops during a create call, the outcome is unknown: the draft may or may not exist. The ledger keeps counting it against your limits. The create call is never retried (except on HTTP 429), so check the Revolut app before asking again. The server later matches its draft titles against `GET /payment-drafts` and resolves such rows to created, or to gone (not found, still counted in the daily cap but not in the open count). A draft that shows up later is linked again and counts as open. An identical request within 10 minutes returns the existing draft instead of creating a second one. This includes a gone draft, which is reported as `unknown`; so after you send or delete a draft in the app, the same request is not repeated until the 10 minutes have passed.
 
 ## Revoking
 
