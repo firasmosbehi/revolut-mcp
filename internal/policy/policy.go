@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -16,7 +17,10 @@ import (
 	"github.com/firasmosbehi/revolut-mcp/internal/securefile"
 )
 
-type Counterparty struct{ Label, AccountID string }
+type Counterparty struct {
+	Label, AccountID string
+	MaxPerDay        map[string]decimal.Decimal // optional rolling-24h cap per currency
+}
 
 type Policy struct {
 	AllowedCounterparties map[string]Counterparty
@@ -41,9 +45,10 @@ var (
 
 type fileFormat struct {
 	Counterparties []struct {
-		ID        string `json:"id"`
-		Label     string `json:"label"`
-		AccountID string `json:"account_id"`
+		ID        string            `json:"id"`
+		Label     string            `json:"label"`
+		AccountID string            `json:"account_id"`
+		MaxPerDay map[string]string `json:"max_per_day"`
 	} `json:"allowed_counterparties"`
 	Sources         []string          `json:"allowed_source_accounts"`
 	MaxPerPayment   map[string]string `json:"max_per_payment"`
@@ -88,7 +93,22 @@ func build(ff *fileFormat) (*Policy, error) {
 		if _, dup := p.AllowedCounterparties[c.ID]; dup {
 			return nil, fmt.Errorf("policy: duplicate counterparty id %q", c.ID)
 		}
-		p.AllowedCounterparties[c.ID] = Counterparty{Label: c.Label, AccountID: c.AccountID}
+		var perDay map[string]decimal.Decimal
+		if c.MaxPerDay != nil {
+			if len(c.MaxPerDay) == 0 {
+				return nil, errors.New("policy: counterparty max_per_day must not be empty (omit it for no extra cap)")
+			}
+			perDay = map[string]decimal.Decimal{}
+			if err := caps(c.MaxPerDay, perDay); err != nil {
+				return nil, err
+			}
+			for cur := range perDay {
+				if _, ok := ff.MaxPerPayment[cur]; !ok {
+					return nil, fmt.Errorf("policy: counterparty max_per_day currency %s has no max_per_payment", cur)
+				}
+			}
+		}
+		p.AllowedCounterparties[c.ID] = Counterparty{Label: c.Label, AccountID: c.AccountID, MaxPerDay: perDay}
 	}
 	if len(p.AllowedCounterparties) == 0 {
 		return nil, errors.New("policy: allowed_counterparties must not be empty")
@@ -194,6 +214,9 @@ func (p *Policy) Validate(r DraftRequest, today time.Time) error {
 	if n < 1 || n > p.ReferenceMaxLen {
 		return fmt.Errorf("reference must be 1 to %d characters", p.ReferenceMaxLen)
 	}
+	if strings.TrimSpace(r.Reference) == "" {
+		return errors.New("reference must not be blank")
+	}
 	if !referenceRE.MatchString(r.Reference) {
 		return errors.New("reference may only contain A-Z a-z 0-9 space . , / # : _ -")
 	}
@@ -217,6 +240,13 @@ func day(t time.Time) time.Time {
 
 func (p *Policy) Limits(currency string) (maxPerDay decimal.Decimal, maxOpen int) {
 	return p.MaxPerDay[currency], p.MaxOpenDrafts
+}
+
+// CounterpartyDayCap returns the extra rolling-24h cap, if the policy sets one.
+// A currency missing from a counterparty's map has only the global cap.
+func (p *Policy) CounterpartyDayCap(id, currency string) (decimal.Decimal, bool) {
+	c, ok := p.AllowedCounterparties[id].MaxPerDay[currency]
+	return c, ok
 }
 
 func (p *Policy) Label(id string) string { return p.AllowedCounterparties[id].Label }

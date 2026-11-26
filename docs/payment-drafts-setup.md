@@ -62,12 +62,17 @@ The file must be a regular file (not a symlink), owned by you, mode `0600`, in a
 Unknown fields are rejected. Fields:
 
 - `allowed_counterparties`: required, at least one. The model can only pay these. `id` is the Revolut counterparty id, `label` is the name shown back to the model. `account_id` (optional) pins the receiver account of that counterparty. The tool has no receiver parameter, so the model never chooses the receiving account.
+- `allowed_counterparties[].max_per_day`: optional extra rolling 24-hour cap for one counterparty, per currency, for example `{"EUR": "200"}`. The global caps still apply. A currency left out of this map has only the global cap. Each currency must also be in `max_per_payment`.
 - `allowed_source_accounts`: required, at least one. Only these accounts can be paid from. The account must be active and in the payment currency, so a draft never causes an implicit currency conversion.
 - `max_per_payment`: currency to maximum single amount (decimal string, greater than 0). A currency not listed here cannot be drafted.
 - `max_per_day`: currency to cap over a rolling 24 hours. Every currency in one map must be in the other.
 - `max_open_drafts`: at most this many unsent drafts from this server at once. Default 5, range 1 to 50.
 - `max_schedule_days`: default 0, meaning scheduling is not allowed. Up to 30. A scheduled date must be tomorrow or later and within this many days.
 - `reference_max_len`: default 35, range 1 to 140. The reference is the only free text the payee sees, and is limited to ASCII letters, digits, space and `. , / # : _ -`.
+
+**If the local database is lost** (deleted, or a different `REVOLUT_MCP_DB`), the 24-hour caps start again from zero, because Revolut's draft list carries no amounts the ledger can trust. Unsent drafts titled `revolut-mcp <id>` that the database does not know still use up `max_open_drafts` slots. Send or delete them in the app to free the slots. Drafts already sent are not visible this way.
+
+The audit log records the draft id and ledger id of each successful `draft_payment`.
 
 ## 4. Turn on approval rules in Revolut
 
@@ -79,7 +84,7 @@ Each created draft appears in the Revolut Business app under payment drafts. Ope
 
 ## What `unknown` means
 
-If the connection fails or the process stops during a create call, the outcome is unknown: the draft may or may not exist. The ledger keeps counting it against your limits. The create call is never retried (except on HTTP 429), so check the Revolut app before asking again. The server later matches its draft titles against `GET /payment-drafts` and resolves such rows to created, or to gone (not found, still counted in the daily cap but not in the open count). An identical request within 10 minutes returns the existing draft instead of creating a second one.
+If the connection fails or the process stops during a create call, the outcome is unknown: the draft may or may not exist. The ledger keeps counting it against your limits. The create call is never retried (except on HTTP 429), so check the Revolut app before asking again. The server later matches its draft titles against `GET /payment-drafts` and resolves such rows to created, or to gone (not found, still counted in the daily cap but not in the open count). A draft that shows up later is linked again and counts as open. An identical request within 10 minutes returns the existing draft instead of creating a second one.
 
 ## Revoking
 

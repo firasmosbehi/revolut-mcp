@@ -48,7 +48,9 @@ The MCP only ever creates, lists and deletes Revolut payment drafts. It never ca
 12. **Request signing** is required only if the API key has signing enabled. Its message format is not in the spec, so it is a gated task that stops until the user supplies the exact text.
 
 ## Deferred (not in the plan)
-Per-counterparty daily caps; counting remote `revolut-mcp` drafts when the local database was deleted; recording the resulting draft id in the audit line; FX; editing drafts.
+FX; editing drafts.
+
+Added 2026-11-26: optional per-counterparty daily caps; unsent remote `revolut-mcp` drafts missing from the ledger use open-draft slots (the 24h caps still reset if the database is lost); the audit line records the draft and ledger ids. A late-listed draft marked `failed` or `gone` is linked again.
 
 ## Left to the builder
 Package layout inside the plan's file list, SQL details, error wording.

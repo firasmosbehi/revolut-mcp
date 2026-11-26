@@ -108,7 +108,7 @@ Registered only when every gate below passes. They create, list and delete Revol
 ### draft_payment
 - Inputs: `account_id` (source account, must be in the policy and active), `counterparty_id` (must be in the policy), `amount` (decimal string, > 0, at most the per-payment cap), `currency` (3 uppercase letters, must equal the source account currency), `reference` (visible to the recipient; ASCII only, length limit from the policy), `schedule_for` (optional `YYYY-MM-DD`, only if the policy allows scheduling). There is no receiver account input.
 - Output: `{draft_id, ledger_id, status, amount, currency, counterparty, schedule_for?, next_step, deduplicated}`. `status` is `created`, `in_progress` or `unknown`; for `unknown` check the Revolut app before retrying.
-- Side effects: `POST /payment-drafts` with the write key, and a row in the local ledger (reserved before the call, so caps hold even after a crash). An identical request within 10 minutes returns the existing draft.
+- Side effects: `POST /payment-drafts` with the write key, and a row in the local ledger (reserved before the call, so caps hold even after a crash). An identical request within 10 minutes returns the existing draft. A policy may add a per-counterparty 24-hour cap. Unsent `revolut-mcp` drafts missing from the local ledger use up open-draft slots. The audit line of a successful call also has `result: {draft_id, ledger_id}`.
 
 ### list_payment_drafts
 - Inputs: none (`{}`).

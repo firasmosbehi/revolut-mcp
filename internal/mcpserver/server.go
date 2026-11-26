@@ -159,6 +159,27 @@ type anomaliesOut struct {
 	Anomalies []service.AnomalyView `json:"anomalies"`
 }
 
+// draftIDs picks the two ids out of a draft_payment result for the audit log,
+// so a person can match an audit line to a draft. It only reads the result.
+func draftIDs(tool string, res mcp.Result) map[string]string {
+	r, ok := res.(*mcp.CallToolResult)
+	if tool != "draft_payment" || !ok || r == nil || r.IsError {
+		return nil
+	}
+	b, err := json.Marshal(r.StructuredContent)
+	if err != nil {
+		return nil
+	}
+	var v struct {
+		DraftID  string `json:"draft_id"`
+		LedgerID string `json:"ledger_id"`
+	}
+	if json.Unmarshal(b, &v) != nil || v.LedgerID == "" {
+		return nil
+	}
+	return map[string]string{"draft_id": v.DraftID, "ledger_id": v.LedgerID}
+}
+
 // auditMiddleware records exactly one audit line per tools/call and
 // resources/read, including calls the SDK rejects before any handler runs.
 func auditMiddleware(log *audit.Log) mcp.Middleware {
@@ -177,7 +198,11 @@ func auditMiddleware(log *audit.Log) mcp.Middleware {
 				if r, ok := res.(*mcp.CallToolResult); ok && r != nil && r.IsError && err == nil {
 					logErr = errors.New(firstText(r))
 				}
-				log.Record(p.Name, args, status(logErr), logErr)
+				if ids := draftIDs(p.Name, res); ids != nil && logErr == nil {
+					log.Record(p.Name, args, status(logErr), logErr, ids)
+				} else {
+					log.Record(p.Name, args, status(logErr), logErr)
+				}
 			case *mcp.ReadResourceParams:
 				// the URI goes in args so Record's redaction applies to it
 				log.Record("resource:read", map[string]any{"uri": p.URI}, status(err), err)

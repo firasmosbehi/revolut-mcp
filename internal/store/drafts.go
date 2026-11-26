@@ -34,8 +34,12 @@ type LedgerDraft struct {
 }
 
 type Limits struct {
-	MaxPerDay decimal.Decimal
-	MaxOpen   int
+	MaxPerDay             decimal.Decimal
+	CounterpartyMaxPerDay *decimal.Decimal // optional, same currency; nil = no extra cap
+	MaxOpen               int
+	// Orphans are unsent drafts at Revolut that carry our title but have no
+	// ledger row (lost or replaced database). They use up open-draft slots.
+	Orphans int
 }
 
 const migration2 = `
@@ -107,6 +111,9 @@ func queryDrafts(ctx context.Context, q queryer, where string, args ...any) ([]L
 // serialise and can never together exceed a cap. d.ID and d.CreatedAt are
 // always set here.
 func (s *Store) ReserveDraft(ctx context.Context, d LedgerDraft, lim Limits, now time.Time, dedupe time.Duration) (LedgerDraft, bool, error) {
+	if !d.Amount.IsPositive() || d.AccountID == "" || d.CounterpartyID == "" || d.Currency == "" {
+		return LedgerDraft{}, false, errors.New("reserve draft: need a positive amount, account, counterparty and currency")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return LedgerDraft{}, false, fmt.Errorf("begin: %w", err)
@@ -127,11 +134,18 @@ func (s *Store) ReserveDraft(ctx context.Context, d LedgerDraft, lim Limits, now
 	if err != nil {
 		return LedgerDraft{}, false, err
 	}
-	used := decimal.Zero
+	used, usedCP := decimal.Zero, decimal.Zero
 	for _, r := range recent {
 		if r.Currency == d.Currency {
 			used = used.Add(r.Amount)
+			if r.CounterpartyID == d.CounterpartyID {
+				usedCP = usedCP.Add(r.Amount)
+			}
 		}
+	}
+	if c := lim.CounterpartyMaxPerDay; c != nil && usedCP.Add(d.Amount).GreaterThan(*c) {
+		return LedgerDraft{}, false, fmt.Errorf("daily cap for this counterparty in %s reached: remaining budget %s, requested %s",
+			d.Currency, decimal.Max(c.Sub(usedCP), decimal.Zero), d.Amount)
 	}
 	var open int // open drafts count regardless of age
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM drafts WHERE status IN ('reserved','created','unknown')`).Scan(&open); err != nil {
@@ -143,8 +157,9 @@ func (s *Store) ReserveDraft(ctx context.Context, d LedgerDraft, lim Limits, now
 		}
 		return LedgerDraft{}, false, fmt.Errorf("daily cap for %s reached: remaining budget %s, requested %s", d.Currency, left, d.Amount)
 	}
-	if open >= lim.MaxOpen {
-		return LedgerDraft{}, false, fmt.Errorf("open draft limit reached: %d open of %d allowed (remaining 0)", open, lim.MaxOpen)
+	if open+lim.Orphans >= lim.MaxOpen {
+		return LedgerDraft{}, false, fmt.Errorf("open draft limit reached: %d open of %d allowed (remaining 0), %d of them unsent revolut-mcp drafts missing from the local ledger",
+			open+lim.Orphans, lim.MaxOpen, lim.Orphans)
 	}
 	var id [8]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -175,13 +190,17 @@ func (s *Store) update(ctx context.Context, q string, args ...any) error {
 	return nil
 }
 
-// MarkCreated is allowed from reserved, unknown or failed: title resolution
-// may recover a draft that Revolut did create.
+// MarkCreated is allowed from reserved, unknown, failed or gone: title
+// resolution may recover a draft that Revolut did create. Repeating the same
+// link is a no-op, and a gone row that already had a Revolut id can only get
+// that id back. Each of these transitions only makes the limits stricter.
 func (s *Store) MarkCreated(ctx context.Context, id, revolutID string) error {
 	if revolutID == "" {
 		return errors.New("mark created: empty revolut id")
 	}
-	return s.update(ctx, `UPDATE drafts SET status='created', revolut_id=? WHERE id=? AND status IN ('reserved','unknown','failed')`, revolutID, id)
+	return s.update(ctx, `UPDATE drafts SET status='created', revolut_id=? WHERE id=?
+		AND (status IN ('reserved','unknown','failed') OR (status='gone' AND revolut_id IN ('',?))
+		OR (status='created' AND revolut_id=?))`, revolutID, id, revolutID, revolutID)
 }
 
 // allowedFrom guards MarkStatus so a stale write can never free cap budget
@@ -223,6 +242,12 @@ func (s *Store) GetDraftByRevolutID(ctx context.Context, revolutID string) (Ledg
 
 func (s *Store) Unresolved(ctx context.Context) ([]LedgerDraft, error) {
 	return queryDrafts(ctx, s.db, `WHERE status IN ('reserved','unknown') ORDER BY created_at`)
+}
+
+// Relinkable lists rows without a live Revolut link whose draft could still
+// turn up in Revolut's list.
+func (s *Store) Relinkable(ctx context.Context) ([]LedgerDraft, error) {
+	return queryDrafts(ctx, s.db, `WHERE status IN ('failed','gone') ORDER BY created_at`)
 }
 
 func (s *Store) OpenCreated(ctx context.Context) ([]LedgerDraft, error) {

@@ -37,6 +37,7 @@ const (
 
 var (
 	errNoDrafts = errors.New("payment drafts not configured")
+	ownTitleRe  = regexp.MustCompile(`^` + titlePrefix + `([0-9a-f]{16})$`)
 	revIDRe     = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 )
 
@@ -137,17 +138,25 @@ func (s *Service) DraftPayment(ctx context.Context, in DraftPaymentInput, now ti
 	if !ok {
 		return DraftResult{}, errors.New("source account not found")
 	}
-	if _, err := s.resolveUnresolved(ctx, s.clock()); err != nil {
+	listed, err := s.resolveUnresolved(ctx, s.clock())
+	if err != nil {
 		return DraftResult{}, fmt.Errorf("cannot verify existing drafts, nothing was created: %w", err)
 	}
-	maxDay, maxOpen := s.policy.Limits(in.Currency)
+	var lim store.Limits
+	lim.MaxPerDay, lim.MaxOpen = s.policy.Limits(in.Currency)
+	if c, ok := s.policy.CounterpartyDayCap(in.CounterpartyID, in.Currency); ok {
+		lim.CounterpartyMaxPerDay = &c
+	}
+	if lim.Orphans, err = s.orphans(ctx, listed); err != nil {
+		return DraftResult{}, fmt.Errorf("cannot verify existing drafts, nothing was created: %w", err)
+	}
 	// Fresh clock: the network calls above may have taken a long time, and the
 	// ledger windows and resolveGrace must see the real reservation time.
 	reservedAt := s.clock()
 	row, dedup, err := s.store.ReserveDraft(ctx, store.LedgerDraft{
 		AccountID: in.AccountID, CounterpartyID: in.CounterpartyID, ReceiverAccountID: s.policy.ReceiverAccount(in.CounterpartyID),
 		Currency: in.Currency, Reference: in.Reference, ScheduleFor: in.ScheduleFor, Amount: amt,
-	}, store.Limits{MaxPerDay: maxDay, MaxOpen: maxOpen}, reservedAt, dedupeWindow)
+	}, lim, reservedAt, dedupeWindow)
 	if err != nil {
 		return DraftResult{}, err
 	}
@@ -226,6 +235,20 @@ func (s *Service) resolveUnresolved(ctx context.Context, now time.Time) ([]revol
 			}
 		}
 	}
+	// A draft can show up after we gave up on it (slow list). It exists, so
+	// link it again.
+	old, err := s.store.Relinkable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range old {
+		id, ok := byTitle[titlePrefix+r.ID]
+		if ok && revIDRe.MatchString(id) && (r.RevolutID == "" || r.RevolutID == id) {
+			if err := s.store.MarkCreated(ctx, r.ID, id); err != nil {
+				return nil, err
+			}
+		}
+	}
 	created, err := s.store.OpenCreated(ctx)
 	if err != nil {
 		return nil, err
@@ -245,6 +268,26 @@ func (s *Service) resolveUnresolved(ctx context.Context, now time.Time) ([]revol
 		}
 	}
 	return list, nil
+}
+
+// orphans counts listed drafts that carry this server's exact title but have
+// no ledger row. Their amounts are not guessed; they only use open slots.
+func (s *Service) orphans(ctx context.Context, listed []revolut.PaymentDraftInfo) (int, error) {
+	n := 0
+	for _, d := range listed {
+		m := ownTitleRe.FindStringSubmatch(d.Title)
+		if m == nil {
+			continue
+		}
+		_, found, err := s.store.GetDraft(ctx, m[1])
+		if err != nil {
+			return 0, err
+		}
+		if !found {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // PaymentDraftView is untrusted-text output: Title comes from Revolut.
