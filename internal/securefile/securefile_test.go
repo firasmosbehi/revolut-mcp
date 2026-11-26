@@ -23,12 +23,9 @@ func TestRead(t *testing.T) {
 	if _, err := Read(sub); err == nil {
 		t.Error("directory accepted")
 	}
-	// A root-owned 0600-style file cannot be faked without root, so check the
-	// owner rule with chown when we can.
-	if os.Getuid() == 0 {
-		os.Chown(p, 12345, -1)
-		if _, err := Read(p); err == nil {
-			t.Error("other owner accepted")
-		}
+	getuid = func() int { return os.Getuid() + 1 }
+	defer func() { getuid = os.Getuid }()
+	if _, err := Read(p); err == nil {
+		t.Error("file owned by another user accepted")
 	}
 }

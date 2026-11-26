@@ -11,6 +11,8 @@ import (
 	"syscall"
 )
 
+var getuid = os.Getuid // replaced in tests
+
 // Read returns up to 1 MiB of a regular, non-symlink file owned by the current
 // user, closed to group and others, in a directory only the owner can write.
 // Errors never contain file contents.
@@ -34,7 +36,7 @@ func Read(path string) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
 		return nil, errors.New("file must be owned by the current user")
 	}
 	if fi.Mode().Perm()&0o077 != 0 {

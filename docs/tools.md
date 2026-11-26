@@ -4,6 +4,8 @@ No tool moves money or changes anything in Revolut. The five Phase 1 tools are r
 
 Side effects of every `tools/call` and `resources/read`: exactly one line appended to the local audit log (`REVOLUT_MCP_AUDIT`), written by a single middleware. This includes rejected calls (unknown input fields, missing required fields, unknown tool names), logged with status `error`. Resource reads are logged as tool `resource:read` with the URI in `args`. Nothing else is written.
 
+Rate limit: requests that reach Revolut (the live read tools and resources, `sync_transactions` and the draft tools) share one in-memory limit per server process: a burst of 30, refilled at one every 2 seconds. Over the limit the call fails at once with the time to wait. Paging inside one request is not counted. Tools that read only the local database are not limited. This is the server's own limit, not Revolut's.
+
 ## Tools
 
 ### list_accounts

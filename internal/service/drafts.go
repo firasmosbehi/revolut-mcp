@@ -104,6 +104,9 @@ func (s *Service) DraftPayment(ctx context.Context, in DraftPaymentInput, now ti
 	if !s.DraftsEnabled() {
 		return DraftResult{}, errNoDrafts
 	}
+	if err := s.throttle(); err != nil {
+		return DraftResult{}, err
+	}
 	amt, err := decimal.NewFromString(in.Amount)
 	if err != nil {
 		return DraftResult{}, fmt.Errorf("invalid amount %q: must be a decimal number", in.Amount)
@@ -119,7 +122,7 @@ func (s *Service) DraftPayment(ctx context.Context, in DraftPaymentInput, now ti
 	if err := s.policy.Validate(req, now); err != nil {
 		return DraftResult{}, err
 	}
-	accts, err := s.Accounts(ctx)
+	accts, err := s.accounts(ctx)
 	if err != nil {
 		return DraftResult{}, fmt.Errorf("check source account: %w", err)
 	}
@@ -309,6 +312,9 @@ func (s *Service) ListPaymentDrafts(ctx context.Context) ([]PaymentDraftView, er
 	if !s.DraftsEnabled() {
 		return nil, errNoDrafts
 	}
+	if err := s.throttle(); err != nil {
+		return nil, err
+	}
 	list, err := s.resolveUnresolved(ctx, s.clock())
 	if err != nil {
 		return nil, err
@@ -334,6 +340,9 @@ func (s *Service) ListPaymentDrafts(ctx context.Context) ([]PaymentDraftView, er
 func (s *Service) DeletePaymentDraft(ctx context.Context, revolutID string) error {
 	if !s.DraftsEnabled() {
 		return errNoDrafts
+	}
+	if err := s.throttle(); err != nil {
+		return err
 	}
 	row, ok, err := s.store.GetDraftByRevolutID(ctx, revolutID)
 	if err != nil {

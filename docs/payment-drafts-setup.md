@@ -66,7 +66,7 @@ Unknown fields are rejected. Fields:
 - `allowed_source_accounts`: required, at least one. Only these accounts can be paid from. The account must be active and in the payment currency, so a draft never causes an implicit currency conversion.
 - `max_per_payment`: currency to maximum single amount (decimal string, greater than 0). A currency not listed here cannot be drafted.
 - `max_per_day`: currency to cap over a rolling 24 hours. Every currency in one map must be in the other.
-- `max_open_drafts`: at most this many unsent drafts from this server at once. Default 5, range 1 to 50.
+- `max_open_drafts`: no new draft is created while this many unsent drafts from this server are open. Default 5, range 1 to 50. A draft that shows up again after being marked gone can push the open count over this limit for as long as it stays unsent; the 24-hour caps still hold.
 - `max_schedule_days`: default 0, meaning scheduling is not allowed. Up to 30. A scheduled date must be tomorrow or later and within this many days.
 - `reference_max_len`: default 35, range 1 to 140. The reference is the only free text the payee sees, and is limited to ASCII letters, digits, space and `. , / # : _ -`.
 

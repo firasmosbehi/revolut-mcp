@@ -59,7 +59,7 @@ func toStoreTx(v TxView, account string) (store.Tx, error) {
 // fetchWindow fetches [from, to]; a full page means possible truncation, so
 // the window is halved until it is down to syncMinWindow.
 func (s *Service) fetchWindow(ctx context.Context, account string, from, to time.Time) ([]TxView, error) {
-	vs, err := s.Transactions(ctx, TxFilter{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339), Account: account, Limit: syncPageLimit})
+	vs, err := s.transactions(ctx, TxFilter{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339), Account: account, Limit: syncPageLimit})
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,10 @@ func (s *Service) Sync(ctx context.Context, o SyncOptions, now time.Time) (SyncR
 		return res, fmt.Errorf("days must be between 1 and %d", maxDays)
 	}
 	now = now.UTC().Truncate(time.Second)
-	accts, err := s.Accounts(ctx)
+	if err := s.throttle(); err != nil {
+		return res, err
+	}
+	accts, err := s.accounts(ctx)
 	if err != nil {
 		return res, err
 	}
