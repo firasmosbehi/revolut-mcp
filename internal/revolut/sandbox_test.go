@@ -31,7 +31,7 @@ func TestSandboxSmoke(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c := revolut.New(cfg.BaseURL, cfg.APIKey, nil)
+	c := revolut.New(cfg.BaseURL, cfg.APIKey, nil).WithSigner(sandboxSigner(t, cfg.SigningKeyPath))
 
 	accts, err := c.ListAccounts(ctx)
 	if err != nil {
@@ -44,4 +44,17 @@ func TestSandboxSmoke(t *testing.T) {
 		t.Fatalf("ListTransactions: %v", err)
 	}
 	t.Logf("transactions: %d", len(txs))
+}
+
+// sandboxSigner returns nil (unsigned) when no key path is configured.
+func sandboxSigner(t *testing.T, path string) *revolut.Signer {
+	t.Helper()
+	if path == "" {
+		return nil
+	}
+	s, err := revolut.LoadSigner(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
