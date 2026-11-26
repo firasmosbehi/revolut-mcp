@@ -7,15 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"regexp"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/firasmosbehi/revolut-mcp/internal/securefile"
 )
 
 type Counterparty struct{ Label, AccountID string }
@@ -58,39 +56,7 @@ type fileFormat struct {
 // Load reads and validates the policy file. Any problem is an error; there is
 // no fallback to defaults for a missing or loose file.
 func Load(path string) (*Policy, error) {
-	li, err := os.Lstat(path)
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-	if li.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("policy: file must not be a symlink")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, errors.New("policy: not a regular file")
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
-		return nil, errors.New("policy: file must be owned by the current user")
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return nil, errors.New("policy: file must not be accessible by group or others (chmod 600)")
-	}
-	pi, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		return nil, fmt.Errorf("policy: %w", err)
-	}
-	if pi.Mode().Perm()&0o022 != 0 {
-		return nil, errors.New("policy: parent directory must not be group or world writable")
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	raw, err := securefile.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("policy: %w", err)
 	}

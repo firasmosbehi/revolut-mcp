@@ -58,17 +58,40 @@ func run() error {
 		}
 	}()
 
-	svc := service.New(revolut.New(cfg.BaseURL, cfg.APIKey, nil)).WithStore(st, cfg.ExportDir)
+	readSigner, err := signer("REVOLUT_SIGNING_KEY_PATH", cfg.SigningKeyPath)
+	if err != nil {
+		return err
+	}
+	svc := service.New(revolut.New(cfg.BaseURL, cfg.APIKey, nil).WithSigner(readSigner)).WithStore(st, cfg.ExportDir)
 	if cfg.EnableDrafts {
 		pol, err := policy.Load(cfg.PolicyPath)
 		if err != nil {
 			return fmt.Errorf("payment draft policy: %w", err)
 		}
-		svc.WithDrafts(revolut.NewDraftWriter(cfg.BaseURL, cfg.WriteKey, nil), pol)
+		writer := revolut.NewDraftWriter(cfg.BaseURL, cfg.WriteKey, nil)
+		writeSigner, err := signer("REVOLUT_WRITE_SIGNING_KEY_PATH", cfg.WriteSigningKeyPath)
+		if err != nil {
+			return err
+		}
+		writer.WithSigner(writeSigner)
+		svc.WithDrafts(writer, pol)
 		if !svc.DraftsEnabled() {
 			return errors.New("payment drafts could not be enabled")
 		}
 	}
 	slog.Info("starting", "env", cfg.Env)
 	return mcpserver.New(svc, log).Run(ctx, &mcp.StdioTransport{})
+}
+
+// signer loads an optional signing key. An empty path means unsigned; a path
+// that cannot be loaded is a startup error.
+func signer(name, path string) (*revolut.Signer, error) {
+	if path == "" {
+		return nil, nil
+	}
+	s, err := revolut.LoadSigner(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return s, nil
 }

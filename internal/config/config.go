@@ -34,6 +34,10 @@ type Config struct {
 	WriteKey        Secret
 	PolicyPath      string
 	AllowProdWrites bool
+
+	// Request signing, per API key. Empty means that key is not signed.
+	SigningKeyPath      string
+	WriteSigningKeyPath string
 }
 
 var baseURLs = map[string]string{
@@ -102,7 +106,8 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	return Config{Env: env, BaseURL: base, APIKey: Secret(key), AuditPath: audit, DBPath: db, ExportDir: exp,
-		EnableDrafts: enable, WriteKey: Secret(wkey), PolicyPath: pol, AllowProdWrites: prodW}, nil
+		EnableDrafts: enable, WriteKey: Secret(wkey), PolicyPath: pol, AllowProdWrites: prodW,
+		SigningKeyPath: getenv("REVOLUT_SIGNING_KEY_PATH"), WriteSigningKeyPath: getenv("REVOLUT_WRITE_SIGNING_KEY_PATH")}, nil
 }
 
 // flag parses a gate variable: "" or "0" is false, "1" is true, anything else is an error.

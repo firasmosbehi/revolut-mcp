@@ -68,6 +68,8 @@ Side effects of every `tools/call` and `resources/read`: exactly one line append
 | `REVOLUT_MCP_AUDIT` | Audit log path. Default: `<user config dir>/revolut-mcp/audit.jsonl`. |
 | `REVOLUT_MCP_DB` | Local SQLite database. Default: `<user config dir>/revolut-mcp/revolut-<env>.db`. |
 | `REVOLUT_MCP_EXPORT_DIR` | CSV export directory. Default: `<user config dir>/revolut-mcp/exports`. |
+| `REVOLUT_SIGNING_KEY_PATH` | Optional. Ed25519 private key file (PEM, mode 0600), only if the read key has request signing on. See `docs/revolut-signing.md`. |
+| `REVOLUT_WRITE_SIGNING_KEY_PATH` | Same, for the payment-draft write key. |
 
 The database is per environment: a database created for `sandbox` refuses to open as `production`, so test data and real data never mix.
 

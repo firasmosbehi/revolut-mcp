@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"time"
 
 	"github.com/firasmosbehi/revolut-mcp/internal/config"
 	"github.com/shopspring/decimal"
@@ -23,14 +22,10 @@ func validID(id string) bool { return idPattern.MatchString(id) }
 // delete payment drafts. It never sends, approves or edits anything.
 type DraftWriter struct{ *Client }
 
-// NewDraftWriter builds the write client. It never follows redirects.
+// NewDraftWriter builds the write client. Like every client it never follows
+// redirects.
 func NewDraftWriter(baseURL string, key config.Secret, hc *http.Client) *DraftWriter {
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
-	}
-	cp := *hc
-	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	c := New(baseURL, key, &cp)
+	c := New(baseURL, key, hc)
 	c.writer = true
 	return &DraftWriter{c}
 }

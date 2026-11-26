@@ -175,7 +175,9 @@
 - [ ] **Step 3:** `CLAUDE.md` (**needs the user's explicit approval before this step runs, because it changes security-rule text**): update the architecture line 35 (`draft/confirm state` becomes `payment-draft ledger and limits`), ground rule 2 (confirmation is the human sending the draft in the Revolut app; the model can create and delete its own drafts only), the Phase 3 line (the three draft tools and the gates instead of the four `draft_*`/`confirm_*` tools), the security requirement at line 72 (drafts expire, confirmation hash: replaced by ledger-based dedupe, rolling caps and crash-safe reconciliation), line 73 (idempotency keys: drafts have no `request_id`, so the create call is never retried except on 429 and duplicates are prevented by the ledger), and the required-tests line 81 (replace draft expiry and confirmation-hash with write-path allowlist, unknown-outcome counting, concurrency caps, allowlist rejection, limit enforcement, prompt-injection strings).
 - [ ] **Step 4:** Full check line passes; commit `docs: payment drafts setup and tools`.
 
-### Task 9: Request signing (BLOCKED until the format is supplied)
+### Task 9: Request signing (implemented 2026-11-26; sandbox check, Step 3, still open)
+
+> Unblocked: the message construction text is now in `docs/revolut-signing.md`. As built: concrete `revolut.Signer` with `LoadSigner` (no interface), and separate key paths for the read and write keys. The text below is the original plan.
 
 **Files:**
 - Create: `internal/revolut/signing.go`, `internal/revolut/signing_test.go`, `docs/revolut-signing.md`

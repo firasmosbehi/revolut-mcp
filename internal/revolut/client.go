@@ -27,15 +27,19 @@ type Client struct {
 	base   string
 	key    config.Secret
 	hc     *http.Client
-	writer bool // set only by NewDraftWriter
+	writer bool    // set only by NewDraftWriter
+	signer *Signer // nil unless the API key has request signing enabled
 }
 
-// New builds a client. A nil hc gets a 30 s timeout.
+// New builds a client. A nil hc gets a 30 s timeout. Redirects are never
+// followed, so credentials and signatures only go to the configured host.
 func New(baseURL string, key config.Secret, hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &Client{base: strings.TrimRight(baseURL, "/"), key: key, hc: hc}
+	cp := *hc
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{base: strings.TrimRight(baseURL, "/"), key: key, hc: &cp}
 }
 
 type APIError struct {
@@ -154,6 +158,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		req.Header.Set("User-Agent", "revolut-mcp")
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
+		}
+		if c.signer != nil { // inside the loop: each attempt gets a fresh timestamp
+			c.signer.apply(req, payload, time.Now())
 		}
 		resp, err := c.hc.Do(req)
 		if err != nil {

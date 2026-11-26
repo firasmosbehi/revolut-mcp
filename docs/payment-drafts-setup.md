@@ -26,6 +26,7 @@ In the Revolut Business API console create a new key with **only** `payment-draf
 | `REVOLUT_WRITE_API_KEY` | The draft key from step 1. Required when enabled, must differ from `REVOLUT_API_KEY`. Never logged. |
 | `REVOLUT_MCP_POLICY` | Policy file path. Default: `<user config dir>/revolut-mcp/policy.json`. |
 | `REVOLUT_ALLOW_PRODUCTION_WRITES` | `1` is also required when `REVOLUT_ENV=production`. |
+| `REVOLUT_WRITE_SIGNING_KEY_PATH` | Only if the draft key has request signing on. See `docs/revolut-signing.md`. |
 
 If drafts are enabled but anything is wrong (missing key, bad policy, missing production flag) the server fails to start. It never silently falls back to no limits or to disabled.
 
