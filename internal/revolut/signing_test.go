@@ -62,8 +62,7 @@ func TestSigningMessageMatchesDocumentedLayout(t *testing.T) {
 	}
 }
 
-// The expected value was produced independently with Node's crypto module
-// (see docs/revolut-signing.md).
+// The expected value was produced independently with Node's crypto module.
 func TestSignaturePinnedVector(t *testing.T) {
 	s, _ := testSigner(t)
 	got := base64.StdEncoding.EncodeToString(s.sign(signingMessage("1783616701644", "GET", "/api/1.0/team-members", "limit=10", nil)))
@@ -245,5 +244,37 @@ func TestEachAttemptGetsAFreshTimestamp(t *testing.T) {
 	}
 	if len(stamps) != 2 || stamps[0] == stamps[1] {
 		t.Fatal(stamps)
+	}
+}
+
+// Revolut's published verification vectors with their demo key ("for testing
+// only"), from "Make a request > Verify your signature". Ed25519 is
+// deterministic, so our signatures must match theirs byte for byte. This goes
+// through apply, so it also covers how path and query are taken from a request.
+func TestRevolutPublishedVectors(t *testing.T) {
+	block, _ := pem.Decode([]byte("-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJlVQCVDhqI3k4Z4DXDydAu7Mtzgu+EWRClctYhXn/MK\n-----END PRIVATE KEY-----\n"))
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSigner(writeKey(t, k, 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []struct{ method, target, body, want string }{
+		{"GET", "/api/1.0/team-members", "", "XVZerlAdz6IyfC5jidsDqJf4AO8g1dx5BwFMUwO4DmoJqXrj/Q5VPOk3pf4cJl9B9cGgBNAzao9bsv/O2ADuDg=="},
+		{"GET", "/api/1.0/team-members?limit=10", "", "kj57qIVzIH12gfaxkxUzFOMbD/KnASmPpRx49AJdUcS+Uhpp9Iowd1fGd3kJ/iFTgADiITLUnZ1udtf7Z0LFAw=="},
+		{"GET", "/api/1.0/team-members/76969b71-a123-42dc-b874-a34688d7bba4", "", "5pGo0qVGzDMXBuhf80RZs4Q04h96pxqyP5OgvUgFLO0DbLkBQrUP/M8pb1j1PNZzP7Ruj+R2iZvGBJcI5qBNAQ=="},
+		{"POST", "/api/1.0/accounting-categories", `{"code":"123","name":"Office supplies"}`, "WVTwvOLip4oPPCPwyzJb/bIxAkTQoIGcPfEyDSiIj4qLYzS30kKC9du6vdV6KemGQJJ/IKFt9c/q1S1stvWvAg=="},
+		{"POST", "/api/1.0/label-groups/8b8e3a86-21c4-4b5a-9e6f-0e8f7d6c5b4a/labels", `{"name":"Communications"}`, "+EZA2SyGtIFRqm59J8qrDba1XIN4oODE5hYHNRMRQbRISNcTwCdupRLsmC13LUH/gijrDyeSNvR090HmxeZNAA=="},
+	} {
+		req, err := http.NewRequest(v.method, "https://b2b.revolut.com"+v.target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.apply(req, []byte(v.body), time.UnixMilli(1783616701644))
+		if got := req.Header.Get("Revolut-Api-Signature"); got != v.want {
+			t.Errorf("%s %s: got %s", v.method, v.target, got)
+		}
 	}
 }

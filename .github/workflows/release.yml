@@ -1,0 +1,33 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go build ./... && go vet ./... && test -z "$(gofmt -l .)" && go test ./...
+      - name: Check that the tag matches the version in the code
+        run: test "v$(go run ./cmd/revolut-mcp --version)" = "$GITHUB_REF_NAME"
+      - name: Build archives
+        run: |
+          set -eu
+          mkdir dist
+          for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            name="revolut-mcp_${GITHUB_REF_NAME}_${target%/*}_${target#*/}"
+            mkdir "$name"
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -ldflags="-s -w" -o "$name/revolut-mcp" ./cmd/revolut-mcp
+            cp -r README.md LICENSE CHANGELOG.md docs "$name/"
+            tar -czf "dist/$name.tar.gz" "$name"
+          done
+          cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes-file CHANGELOG.md

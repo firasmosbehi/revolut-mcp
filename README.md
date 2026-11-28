@@ -2,7 +2,9 @@
 
 A local (stdio only) MCP server for the **Revolut Business API**, written in Go. It lets an AI assistant read balances and transactions, analyse spending and, if you opt in, prepare payment drafts.
 
-> **Not yet run against the real Revolut API, sandbox included.** Everything is tested against fakes and local test servers.
+> **Not yet run against the real Revolut API, sandbox included.** It is tested against fakes and local test servers; request signing also matches Revolut's published vectors. See [what is not verified](CHANGELOG.md#not-yet-verified).
+
+Not affiliated with or endorsed by Revolut.
 
 ## Safety model
 
@@ -16,21 +18,29 @@ Limits do not protect against a process that can run commands as your user. Read
 
 ## Requirements
 
-A Revolut Business account with API access (personal accounts have no public API) and Go (version in `go.mod`).
+- macOS or Linux.
+- A Revolut Business account with API access (personal accounts have no public API), and a key from the [API Console](https://developer.revolut.com/console). A free sandbox account works. [Offline mode](docs/tools.md#offline-mode-and-statement-import) needs only a Business statement CSV.
 
-## Build and run
+## Install
+
+Download the archive for your system and `SHA256SUMS` from the [releases page](https://github.com/firasmosbehi/revolut-mcp/releases), check it (`shasum -a 256 -c SHA256SUMS --ignore-missing`) and unpack it. The macOS binaries are not notarised, so macOS may block a downloaded one; building from source avoids that.
+
+Or build from source with the Go version in `go.mod`:
 
 ```sh
 go build -o revolut-mcp ./cmd/revolut-mcp
 ```
 
-Keep the API key in your OS keychain and start the server through a wrapper script, never from a key in a client config file. Configuration and the wrapper are in [docs/tools.md](docs/tools.md).
+## Run
+
+Keep the API key in your OS keychain and start the server through a wrapper script, never from a key in a client config file. Configuration and the wrapper are in [docs/tools.md](docs/tools.md#configuration).
 
 ## Documentation
 
-- [Tools, resources and configuration](docs/tools.md)
+- [Tools, resources, key permissions, offline mode and configuration](docs/tools.md)
 - [Payment drafts setup and threat model](docs/payment-drafts-setup.md)
 - [Request signing](docs/revolut-signing.md)
+- [Changelog](CHANGELOG.md)
 
 ## Development
 
@@ -39,3 +49,7 @@ go build ./... && go vet ./... && test -z "$(gofmt -l .)" && go test ./...
 ```
 
 Sandbox tests are skipped unless `REVOLUT_SANDBOX_TEST=1` or `REVOLUT_SANDBOX_WRITE_TEST=1` is set with sandbox credentials.
+
+## License
+
+[MIT](LICENSE)

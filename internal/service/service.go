@@ -48,7 +48,12 @@ type Service struct {
 	rate      bucket
 }
 
+// New builds a service. A nil api means offline: only the local-database
+// methods may be called.
 func New(api API) *Service { return &Service{api: api} }
+
+// Offline reports whether there is no Revolut API behind the service.
+func (s *Service) Offline() bool { return s.api == nil }
 
 type TxFilter struct {
 	From, To, Account, Merchant, Counterparty, State string

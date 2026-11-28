@@ -2,6 +2,8 @@
 
 Only needed if your API key has a public signing key attached. Without it, leave the variables unset and requests are sent unsigned.
 
+Revolut decides this per key: some products and permissions add a signing-key step when the key is created. In **production** every request with such a key must be signed. In the **sandbox** signing is optional ([signing requirements](https://developer.revolut.com/docs/guides/api-console/signing-requirements)).
+
 ## Message construction
 
 Copied from https://developer.revolut.com/docs/guides/api-console/make-a-request ("Make a request > How it works > Message construction"), retrieved 2026-11-26 through the Context7 documentation index.
@@ -21,9 +23,9 @@ The signature is the Ed25519 signature of that string, Base64 encoded. The serve
 
 ## What has been verified
 
-- Tests pin the message layout and rebuild it on a test server from what actually arrived.
-- The pinned signature in `signing_test.go` was computed independently with Node's `crypto` module from a fixed test seed.
-- **Not verified:** that Revolut accepts it. Revolut publishes no worked example with a signature, and nothing has been run against the sandbox with signing on.
+- The five verification vectors Revolut publishes under "Make a request > Verify your signature" (two GETs with and without a query, a GET with a path parameter and two POSTs with bodies) are reproduced byte for byte with Revolut's demo key. See `TestRevolutPublishedVectors`.
+- Tests also rebuild the message on a test server from what actually arrived.
+- **Not verified:** a signed request accepted by a live Revolut endpoint.
 
 ## Setup
 
