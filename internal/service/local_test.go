@@ -252,3 +252,16 @@ func TestExportWritesFileAndCounts(t *testing.T) {
 		t.Fatalf("%s %v", b, err)
 	}
 }
+
+// Revolut rate-limits bursts: one request per week of history got HTTP 429 on
+// the sandbox. A quiet account's full backfill must stay a handful of calls.
+func TestSyncBackfillStaysWithinAFewRequests(t *testing.T) {
+	api := &fakeAPI{txs: []revolut.Transaction{at("t1", syncNow.Add(-200*24*time.Hour), "completed", "Shop", "-5")}}
+	s, st, _ := newLocal(t, api)
+	if _, err := s.Sync(context.Background(), SyncOptions{Days: maxDays}, syncNow); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.reqs) > 5 || rowCount(t, st) != 1 {
+		t.Fatalf("requests=%d rows=%d", len(api.reqs), rowCount(t, st))
+	}
+}

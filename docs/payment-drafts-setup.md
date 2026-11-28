@@ -16,7 +16,7 @@ Mitigations: run this server only in clients without shell access, give the key 
 
 ## 1. Create a separate API key
 
-In the Revolut API Console create a new key, set Transfers > **Payment drafts** to **Write** (which includes Read) and every other resource to **None**. If the console adds a signing-key step while you do this, requests with this key must be signed in production: set `REVOLUT_WRITE_SIGNING_KEY_PATH` (see [request signing](revolut-signing.md)). Do not reuse the read key: the server refuses to start if `REVOLUT_WRITE_API_KEY` equals `REVOLUT_API_KEY`. The read key stays read-only and can never write.
+In the Revolut API Console create a new key, set Transfers > **Payment drafts** to **Write** (which includes Read) and every other resource to **None** (ticking Transfers preselects Read on some of them). The console then asks for a public signing key, so in production requests with this key must be signed: create a key pair and set `REVOLUT_WRITE_SIGNING_KEY_PATH` (see [request signing](revolut-signing.md#setup)). Do not reuse the read key: the server refuses to start if `REVOLUT_WRITE_API_KEY` equals `REVOLUT_API_KEY`. The read key stays read-only and can never write.
 
 ## 2. Environment variables
 

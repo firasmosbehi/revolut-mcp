@@ -110,7 +110,7 @@ func TestRetriesOn429(t *testing.T) {
 		w.Header().Set("Retry-After", "0")
 		w.WriteHeader(429)
 	})
-	if _, err := c.ListAccounts(context.Background()); err == nil || n != 3 {
+	if _, err := c.ListAccounts(context.Background()); err == nil || n != maxAttempts {
 		t.Fatalf("err=%v n=%d", err, n)
 	}
 }
@@ -179,5 +179,18 @@ func TestServerErrorTextCleaned(t *testing.T) {
 	}
 	if strings.ContainsAny(err.Error(), "\x1b\n") || len([]rune(ae.Message)) > 201 {
 		t.Errorf("not cleaned: %q", err.Error())
+	}
+}
+
+// Revolut sends no Retry-After with its 429s (seen on the sandbox), and
+// one-second retries were not enough, so the wait doubles each time.
+func TestRetryWaitBacksOffWithoutRetryAfter(t *testing.T) {
+	for attempt, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 3: 4 * time.Second, 4: 8 * time.Second, 9: maxBackoff} {
+		if got := retryWait(attempt, ""); got != want {
+			t.Errorf("attempt %d: %v, want %v", attempt, got, want)
+		}
+	}
+	if retryWait(3, "0") != 0 || retryWait(1, "600") != maxBackoff || retryWait(2, "soon") != 2*time.Second {
+		t.Error("Retry-After handling")
 	}
 }

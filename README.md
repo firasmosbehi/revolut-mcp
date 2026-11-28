@@ -2,7 +2,7 @@
 
 A local (stdio only) MCP server for the **Revolut Business API**, written in Go. It lets an AI assistant read balances and transactions, analyse spending and, if you opt in, prepare payment drafts.
 
-> **Not yet run against the real Revolut API, sandbox included.** It is tested against fakes and local test servers; request signing also matches Revolut's published vectors. See [what is not verified](CHANGELOG.md#not-yet-verified).
+> **Tested against the Revolut sandbox, not yet against production.** Check results against the Revolut app when you first use real data. See [what is not verified](CHANGELOG.md#not-yet-verified).
 
 Not affiliated with or endorsed by Revolut.
 

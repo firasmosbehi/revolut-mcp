@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxAttempts = 3
+	maxAttempts = 5
 	maxBackoff  = 10 * time.Second
 )
 
@@ -199,11 +199,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		if !retryable || attempt >= maxAttempts {
 			return resp.StatusCode, ae
 		}
-		wait := time.Second
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
-			wait = min(time.Duration(s)*time.Second, maxBackoff)
-		}
-		t := time.NewTimer(wait)
+		t := time.NewTimer(retryWait(attempt, resp.Header.Get("Retry-After")))
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -211,6 +207,15 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		case <-t.C:
 		}
 	}
+}
+
+// retryWait honours Retry-After (in seconds), else doubles from one second.
+// Both are capped at maxBackoff.
+func retryWait(attempt int, retryAfter string) time.Duration {
+	if s, err := strconv.Atoi(retryAfter); err == nil && s >= 0 {
+		return min(time.Duration(s)*time.Second, maxBackoff)
+	}
+	return min(time.Second<<min(attempt-1, 10), maxBackoff)
 }
 
 func (c *Client) keyEnv() string {

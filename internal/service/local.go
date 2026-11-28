@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	syncWindow    = 7 * 24 * time.Hour
+	syncWindow    = 90 * 24 * time.Hour // few requests: full pages split further
 	syncOverlap   = 3 * 24 * time.Hour
 	syncMinWindow = time.Hour
 	syncPageLimit = 1000
