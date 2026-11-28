@@ -188,3 +188,17 @@ func TestPolicyPathDefaultAndOverride(t *testing.T) {
 		t.Fatalf("got %q", c.PolicyPath)
 	}
 }
+
+func TestSigningKeyPaths(t *testing.T) {
+	env := map[string]string{"REVOLUT_API_KEY": "r"}
+	get := func(k string) string { return env[k] }
+	c, err := Load(get)
+	if err != nil || c.SigningKeyPath != "" || c.WriteSigningKeyPath != "" {
+		t.Fatal("unset must stay unsigned", err)
+	}
+	env["REVOLUT_SIGNING_KEY_PATH"] = "/a"
+	env["REVOLUT_WRITE_SIGNING_KEY_PATH"] = "/b"
+	if c, err = Load(get); err != nil || c.SigningKeyPath != "/a" || c.WriteSigningKeyPath != "/b" {
+		t.Fatal(c.SigningKeyPath, c.WriteSigningKeyPath, err)
+	}
+}

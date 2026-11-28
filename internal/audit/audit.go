@@ -27,6 +27,8 @@ type entry struct {
 	Args   any    `json:"args"`
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
+	// Result holds selected identifiers of what a call produced, never its output.
+	Result map[string]string `json:"result,omitempty"`
 }
 
 // Open creates the parent directory (0700) and the file (0600) if needed.
@@ -49,7 +51,7 @@ func Open(path string) (*Log, error) {
 // Record appends one JSON line. It never panics and returns nothing: on
 // failure it reports to the slog default logger (stderr) and carries on,
 // because stdout carries the MCP protocol.
-func (l *Log) Record(tool string, args map[string]any, status string, err error) {
+func (l *Log) Record(tool string, args map[string]any, status string, err error, result ...map[string]string) {
 	e := entry{
 		TS:     time.Now().UTC().Format(time.RFC3339),
 		Tool:   redact.MaskIBANs(tool),
@@ -58,6 +60,9 @@ func (l *Log) Record(tool string, args map[string]any, status string, err error)
 	}
 	if err != nil {
 		e.Error = redact.MaskIBANs(err.Error())
+	}
+	if len(result) > 0 {
+		e.Result = result[0] // validated ids only, chosen by the caller
 	}
 	line, merr := json.Marshal(e)
 	if merr != nil {

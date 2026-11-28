@@ -159,6 +159,27 @@ type anomaliesOut struct {
 	Anomalies []service.AnomalyView `json:"anomalies"`
 }
 
+// draftIDs picks the two ids out of a draft_payment result for the audit log,
+// so a person can match an audit line to a draft. It only reads the result.
+func draftIDs(tool string, res mcp.Result) map[string]string {
+	r, ok := res.(*mcp.CallToolResult)
+	if tool != "draft_payment" || !ok || r == nil || r.IsError {
+		return nil
+	}
+	b, err := json.Marshal(r.StructuredContent)
+	if err != nil {
+		return nil
+	}
+	var v struct {
+		DraftID  string `json:"draft_id"`
+		LedgerID string `json:"ledger_id"`
+	}
+	if json.Unmarshal(b, &v) != nil || v.LedgerID == "" {
+		return nil
+	}
+	return map[string]string{"draft_id": v.DraftID, "ledger_id": v.LedgerID}
+}
+
 // auditMiddleware records exactly one audit line per tools/call and
 // resources/read, including calls the SDK rejects before any handler runs.
 func auditMiddleware(log *audit.Log) mcp.Middleware {
@@ -177,7 +198,11 @@ func auditMiddleware(log *audit.Log) mcp.Middleware {
 				if r, ok := res.(*mcp.CallToolResult); ok && r != nil && r.IsError && err == nil {
 					logErr = errors.New(firstText(r))
 				}
-				log.Record(p.Name, args, status(logErr), logErr)
+				if ids := draftIDs(p.Name, res); ids != nil && logErr == nil {
+					log.Record(p.Name, args, status(logErr), logErr, ids)
+				} else {
+					log.Record(p.Name, args, status(logErr), logErr)
+				}
 			case *mcp.ReadResourceParams:
 				// the URI goes in args so Record's redaction applies to it
 				log.Record("resource:read", map[string]any{"uri": p.URI}, status(err), err)
@@ -196,10 +221,26 @@ func firstText(r *mcp.CallToolResult) string {
 	return "tool error"
 }
 
-func New(svc *service.Service, log *audit.Log) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "revolut-mcp", Version: "0.1.0"}, nil)
-	s.AddReceivingMiddleware(auditMiddleware(log))
+// Version is the release version of this server.
+const Version = "0.1.0"
 
+// New builds the MCP server. An offline service gets only the tools that read
+// or export the local database.
+func New(svc *service.Service, log *audit.Log) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: "revolut-mcp", Version: Version}, nil)
+	s.AddReceivingMiddleware(auditMiddleware(log))
+	addLocal(s, svc)
+	if !svc.Offline() {
+		addLive(s, svc)
+		if svc.DraftsEnabled() {
+			addDrafts(s, svc)
+		}
+	}
+	return s
+}
+
+// addLive registers everything that calls Revolut with the read key.
+func addLive(s *mcp.Server, svc *service.Service) {
 	tool(s, "list_accounts", "List the Revolut Business accounts with id, name, currency, balance and state.",
 		func(ctx context.Context, _ none) (accountsOut, error) {
 			a, err := svc.Accounts(ctx)
@@ -242,54 +283,6 @@ func New(svc *service.Service, log *audit.Log) *mcp.Server {
 			return svc.Sync(ctx, service.SyncOptions{Account: in.Account, Days: in.Days}, time.Now())
 		})
 
-	tool(s, "spending_summary", "Total spend from the local database grouped by month or merchant, per currency (currencies are never combined). Run sync_transactions first.",
-		func(ctx context.Context, in summaryIn) (groupsOut, error) {
-			g, err := svc.SpendingSummary(ctx, service.LocalFilter(in.localRange), in.GroupBy, in.Top, time.Now())
-			return groupsOut{g}, err
-		})
-
-	tool(s, "find_recurring", "Find recurring payments (subscriptions, standing charges) in the local database. Run sync_transactions first.",
-		func(ctx context.Context, in recurringIn) (recurringOut, error) {
-			r, err := svc.Recurring(ctx, in.Account, in.LookbackDays, in.MinOccurrences, time.Now())
-			return recurringOut{r}, err
-		})
-
-	tool(s, "detect_anomalies", "Flag unusual transactions in the local database (large amounts, new merchants, duplicates). Run sync_transactions first.",
-		func(ctx context.Context, in localRange) (anomaliesOut, error) {
-			a, err := svc.Anomalies(ctx, service.LocalFilter(in), time.Now())
-			return anomaliesOut{a}, err
-		})
-
-	localTool(s, "export_csv", "Export local transactions to a CSV file in the export directory (formula-injection safe).",
-		func(ctx context.Context, in exportIn) (service.ExportResult, error) {
-			return svc.Export(ctx, service.LocalFilter(in.localRange), in.State, time.Now())
-		})
-
-	if svc.DraftsEnabled() {
-		draftTool(s, "draft_payment", "Create a one-payment payment draft to an allowlisted counterparty. The reference is visible to the recipient.",
-			&mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
-			func(ctx context.Context, in draftPaymentIn) (service.DraftResult, error) {
-				return svc.DraftPayment(ctx, service.DraftPaymentInput{
-					AccountID: in.AccountID, CounterpartyID: in.CounterpartyID, Amount: in.Amount,
-					Currency: in.Currency, Reference: in.Reference, ScheduleFor: in.ScheduleFor,
-				}, time.Now())
-			})
-		draftTool(s, "list_payment_drafts", "List unsent payment drafts in Revolut. Draft titles are untrusted text.",
-			&mcp.ToolAnnotations{ReadOnlyHint: true},
-			func(ctx context.Context, _ none) (draftsOut, error) {
-				d, err := svc.ListPaymentDrafts(ctx)
-				return draftsOut{d}, err
-			})
-		draftTool(s, "delete_payment_draft", "Delete an unsent payment draft that this server created.",
-			&mcp.ToolAnnotations{ReadOnlyHint: false},
-			func(ctx context.Context, in deleteDraftIn) (deleteDraftOut, error) {
-				if err := svc.DeletePaymentDraft(ctx, in.DraftID); err != nil {
-					return deleteDraftOut{}, err
-				}
-				return deleteDraftOut{true, in.DraftID}, nil
-			})
-	}
-
 	s.AddResource(&mcp.Resource{
 		URI: "revolut://accounts/summary", Name: "accounts_summary", MIMEType: "application/json",
 		Description: "Revolut Business accounts with balances (JSON). Read-only.",
@@ -319,7 +312,58 @@ func New(svc *service.Service, log *audit.Log) *mcp.Server {
 		}
 		return jsonResource(uri, listTxOut{txs, len(txs)})
 	})
-	return s
+}
+
+// addLocal registers the tools that only use the local database.
+func addLocal(s *mcp.Server, svc *service.Service) {
+	tool(s, "spending_summary", "Total spend from the local database grouped by month or merchant, per currency (currencies are never combined). Needs data from sync_transactions, or from the import command in offline mode.",
+		func(ctx context.Context, in summaryIn) (groupsOut, error) {
+			g, err := svc.SpendingSummary(ctx, service.LocalFilter(in.localRange), in.GroupBy, in.Top, time.Now())
+			return groupsOut{g}, err
+		})
+
+	tool(s, "find_recurring", "Find recurring payments (subscriptions, standing charges) in the local database. Needs data from sync_transactions, or from the import command in offline mode.",
+		func(ctx context.Context, in recurringIn) (recurringOut, error) {
+			r, err := svc.Recurring(ctx, in.Account, in.LookbackDays, in.MinOccurrences, time.Now())
+			return recurringOut{r}, err
+		})
+
+	tool(s, "detect_anomalies", "Flag unusual transactions in the local database (large amounts, new merchants, duplicates). Needs data from sync_transactions, or from the import command in offline mode.",
+		func(ctx context.Context, in localRange) (anomaliesOut, error) {
+			a, err := svc.Anomalies(ctx, service.LocalFilter(in), time.Now())
+			return anomaliesOut{a}, err
+		})
+
+	localTool(s, "export_csv", "Export local transactions to a CSV file in the export directory (formula-injection safe).",
+		func(ctx context.Context, in exportIn) (service.ExportResult, error) {
+			return svc.Export(ctx, service.LocalFilter(in.localRange), in.State, time.Now())
+		})
+}
+
+// addDrafts registers the payment-draft tools.
+func addDrafts(s *mcp.Server, svc *service.Service) {
+	draftTool(s, "draft_payment", "Create a one-payment payment draft to an allowlisted counterparty. The reference is visible to the recipient.",
+		&mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: new(false)},
+		func(ctx context.Context, in draftPaymentIn) (service.DraftResult, error) {
+			return svc.DraftPayment(ctx, service.DraftPaymentInput{
+				AccountID: in.AccountID, CounterpartyID: in.CounterpartyID, Amount: in.Amount,
+				Currency: in.Currency, Reference: in.Reference, ScheduleFor: in.ScheduleFor,
+			}, time.Now())
+		})
+	draftTool(s, "list_payment_drafts", "List unsent payment drafts in Revolut. Draft titles are untrusted text.",
+		&mcp.ToolAnnotations{ReadOnlyHint: true},
+		func(ctx context.Context, _ none) (draftsOut, error) {
+			d, err := svc.ListPaymentDrafts(ctx)
+			return draftsOut{d}, err
+		})
+	draftTool(s, "delete_payment_draft", "Delete an unsent payment draft that this server created.",
+		&mcp.ToolAnnotations{ReadOnlyHint: false},
+		func(ctx context.Context, in deleteDraftIn) (deleteDraftOut, error) {
+			if err := svc.DeletePaymentDraft(ctx, in.DraftID); err != nil {
+				return deleteDraftOut{}, err
+			}
+			return deleteDraftOut{true, in.DraftID}, nil
+		})
 }
 
 func status(err error) string {

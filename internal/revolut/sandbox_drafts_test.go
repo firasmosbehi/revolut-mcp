@@ -40,7 +40,7 @@ func TestSandboxDraftRoundTrip(t *testing.T) {
 	defer cancel()
 
 	// The draft currency must match the source account; take it from the account.
-	accts, err := revolut.New(cfg.BaseURL, cfg.APIKey, nil).ListAccounts(ctx)
+	accts, err := revolut.New(cfg.BaseURL, cfg.APIKey, nil).WithSigner(sandboxSigner(t, cfg.SigningKeyPath)).ListAccounts(ctx)
 	if err != nil {
 		t.Fatalf("ListAccounts: %v", err)
 	}
@@ -55,6 +55,7 @@ func TestSandboxDraftRoundTrip(t *testing.T) {
 	}
 
 	w := revolut.NewDraftWriter(cfg.BaseURL, cfg.WriteKey, nil)
+	w.WithSigner(sandboxSigner(t, cfg.WriteSigningKeyPath))
 	mk := func(title, schedule string) revolut.PaymentDraftRequest {
 		return revolut.PaymentDraftRequest{Title: title, ScheduleFor: schedule, Payment: revolut.DraftPayment{
 			AccountID: acct, CounterpartyID: cp, Amount: decimal.NewFromInt(1),

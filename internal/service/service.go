@@ -45,9 +45,15 @@ type Service struct {
 	policy    *policy.Policy
 	now       func() time.Time // test clock; nil means time.Now
 	createTO  time.Duration    // test override of draftTimeout; 0 means default
+	rate      bucket
 }
 
+// New builds a service. A nil api means offline: only the local-database
+// methods may be called.
 func New(api API) *Service { return &Service{api: api} }
+
+// Offline reports whether there is no Revolut API behind the service.
+func (s *Service) Offline() bool { return s.api == nil }
 
 type TxFilter struct {
 	From, To, Account, Merchant, Counterparty, State string
@@ -96,6 +102,13 @@ func ParseRange(from, to string, now time.Time) (time.Time, time.Time, error) {
 }
 
 func (s *Service) Accounts(ctx context.Context) ([]AccountView, error) {
+	if err := s.throttle(); err != nil {
+		return nil, err
+	}
+	return s.accounts(ctx)
+}
+
+func (s *Service) accounts(ctx context.Context) ([]AccountView, error) {
 	as, err := s.api.ListAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -108,6 +121,9 @@ func (s *Service) Accounts(ctx context.Context) ([]AccountView, error) {
 }
 
 func (s *Service) Counterparties(ctx context.Context) ([]CounterpartyView, error) {
+	if err := s.throttle(); err != nil {
+		return nil, err
+	}
 	cs, err := s.api.ListCounterparties(ctx)
 	if err != nil {
 		return nil, err
@@ -120,6 +136,9 @@ func (s *Service) Counterparties(ctx context.Context) ([]CounterpartyView, error
 }
 
 func (s *Service) Transaction(ctx context.Context, id string) (TxView, error) {
+	if err := s.throttle(); err != nil {
+		return TxView{}, err
+	}
 	if id == "" || len(id) > 64 {
 		return TxView{}, errors.New("invalid transaction id: must be 1-64 characters")
 	}
@@ -131,6 +150,9 @@ func (s *Service) Transaction(ctx context.Context, id string) (TxView, error) {
 }
 
 func (s *Service) Rate(ctx context.Context, from, to, amount string) (RateView, error) {
+	if err := s.throttle(); err != nil {
+		return RateView{}, err
+	}
 	if !currencyRe.MatchString(from) || !currencyRe.MatchString(to) {
 		return RateView{}, errors.New("currency codes must be 3 uppercase letters, e.g. USD")
 	}
@@ -191,6 +213,13 @@ func (f TxFilter) match(v TxView, t revolut.Transaction) bool {
 
 // Transactions returns matching transactions, newest first, paging backwards.
 func (s *Service) Transactions(ctx context.Context, f TxFilter) ([]TxView, error) {
+	if err := s.throttle(); err != nil {
+		return nil, err
+	}
+	return s.transactions(ctx, f)
+}
+
+func (s *Service) transactions(ctx context.Context, f TxFilter) ([]TxView, error) {
 	limit := f.Limit
 	if limit <= 0 {
 		limit = defaultLimit

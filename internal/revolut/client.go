@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxAttempts = 3
+	maxAttempts = 5
 	maxBackoff  = 10 * time.Second
 )
 
@@ -27,16 +27,24 @@ type Client struct {
 	base   string
 	key    config.Secret
 	hc     *http.Client
-	writer bool // set only by NewDraftWriter
+	writer bool    // set only by NewDraftWriter
+	signer *Signer // nil unless the API key has request signing enabled
 }
 
-// New builds a client. A nil hc gets a 30 s timeout.
+// New builds a client. A nil hc gets a 30 s timeout. Redirects are never
+// followed, so credentials and signatures only go to the configured host.
 func New(baseURL string, key config.Secret, hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &Client{base: strings.TrimRight(baseURL, "/"), key: key, hc: hc}
+	cp := *hc
+	cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{base: strings.TrimRight(baseURL, "/"), key: key, hc: &cp}
 }
+
+// Format keeps every fmt verb from printing the client's fields: fmt does not
+// call Secret's methods on unexported fields, so %+v would show the API key.
+func (c Client) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "revolut.Client") }
 
 type APIError struct {
 	Status           int
@@ -155,6 +163,9 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		if c.signer != nil { // inside the loop: each attempt gets a fresh timestamp
+			c.signer.apply(req, payload, time.Now())
+		}
 		resp, err := c.hc.Do(req)
 		if err != nil {
 			return 0, fmt.Errorf("revolut: %s %s: %w", method, path, err)
@@ -188,11 +199,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		if !retryable || attempt >= maxAttempts {
 			return resp.StatusCode, ae
 		}
-		wait := time.Second
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
-			wait = min(time.Duration(s)*time.Second, maxBackoff)
-		}
-		t := time.NewTimer(wait)
+		t := time.NewTimer(retryWait(attempt, resp.Header.Get("Retry-After")))
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -200,6 +207,15 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		case <-t.C:
 		}
 	}
+}
+
+// retryWait honours Retry-After (in seconds), else doubles from one second.
+// Both are capped at maxBackoff.
+func retryWait(attempt int, retryAfter string) time.Duration {
+	if s, err := strconv.Atoi(retryAfter); err == nil && s >= 0 {
+		return min(time.Duration(s)*time.Second, maxBackoff)
+	}
+	return min(time.Second<<min(attempt-1, 10), maxBackoff)
 }
 
 func (c *Client) keyEnv() string {

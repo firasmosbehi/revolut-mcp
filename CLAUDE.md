@@ -56,7 +56,7 @@ Keep MCP handlers thin: validate, call service, format. No business logic in han
 
 **Phase 1, read-only:** `list_accounts`, `list_transactions` (filters: date, amount, merchant, counterparty, state), `get_transaction`, `list_counterparties`, `get_exchange_rate`; resources for account summary / monthly statement.
 
-**Phase 2, local analysis (implemented):** SQLite sync, `spending_summary`, `find_recurring`, `detect_anomalies`, `export_csv`. Webhook ingestion is intentionally not implemented (it needs an HTTP listener; stdio only).
+**Phase 2, local analysis (implemented):** SQLite sync, `spending_summary`, `find_recurring`, `detect_anomalies`, `export_csv`. Webhook ingestion is intentionally not implemented (it needs an HTTP listener; stdio only). `revolut-mcp import file.csv` plus `REVOLUT_OFFLINE=1` analyses a Business statement CSV without an API key, in a separate database; the column layout comes from a third-party description and is unconfirmed. PDF import is not implemented.
 
 **Phase 3, payment drafts (implemented, opt-in):** `draft_payment`, `list_payment_drafts`, `delete_payment_draft`. Off unless `REVOLUT_ENABLE_PAYMENT_DRAFTS=1`, a separate `REVOLUT_WRITE_API_KEY` and a valid policy file are set (production also needs `REVOLUT_ALLOW_PRODUCTION_WRITES=1`). Only to allowlisted counterparties, with per-payment and rolling 24h caps. No FX and no confirm tools. See `docs/payment-drafts-setup.md`.
 

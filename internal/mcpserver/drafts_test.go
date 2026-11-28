@@ -190,3 +190,21 @@ func TestDraftCallsAreAudited(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditRecordsDraftIDs(t *testing.T) {
+	cs, auditPath, _ := setupFull(t, &fakeAPI{}, &fakeDrafts{})
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "draft_payment", Arguments: goodDraft()})
+	if err != nil || res.IsError {
+		t.Fatal(err, res)
+	}
+	var e struct {
+		Result map[string]string `json:"result"`
+	}
+	line := auditLines(t, auditPath)[0]
+	if err := json.Unmarshal([]byte(line), &e); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Result) != 2 || e.Result["draft_id"] != "rev-1" || len(e.Result["ledger_id"]) != 16 {
+		t.Fatalf("result = %v in %s", e.Result, line)
+	}
+}
